@@ -398,6 +398,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         <TurnTimer
           deadline={duel.turnDeadline ?? null}
           paused={pending}
+          turnMs={room.turnMs}
         />
         <div className="lobby-actions header-actions">
           <button type="button" className="ghost-btn" onClick={onCopyLink}>
@@ -429,6 +430,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
             hp={myHp}
             side="you"
             testId="hp-me"
+            maxHp={room.startHp}
           />
           <div className="vs">vs</div>
           <HpBar
@@ -436,6 +438,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
             hp={foeHp}
             side="dummy"
             testId="hp-opponent"
+            maxHp={room.startHp}
           />
 
           {floats.map((f) => (

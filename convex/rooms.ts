@@ -3,13 +3,8 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
-import {
-  START_HP,
-  TURN_MS,
-  baseDamage,
-  echoKey,
-  elementsForSpell,
-} from "./lib/scoring";
+import { START_HP, TURN_MS } from "./lib/constants";
+import { baseDamage, echoKey, elementsForSpell } from "./lib/scoring";
 import { isTier, type Tier } from "./lib/tiers";
 import {
   WATCHDOG_MS,
@@ -120,12 +115,9 @@ async function startDuel(
   return duelId;
 }
 
-/** Loser goes first. Abandoned duels have no winner — host opens rematch. */
+/** Loser goes first. Abandoned rooms stay closed, so rematch always has a winner. */
 function rematchFirstPlayer(prev: Doc<"duels">): Id<"players"> {
-  if (!prev.winnerId) {
-    return prev.player1Id;
-  }
-  return opponentId(prev, prev.winnerId);
+  return opponentId(prev, prev.winnerId!);
 }
 
 /** Create a waiting room with a short shareable code. */
@@ -269,7 +261,6 @@ export const getRoom = query({
     let stats: {
       player1: PlayerStats;
       player2: PlayerStats;
-      startHp: number;
     } | null = null;
 
     if (duel) {
@@ -314,7 +305,7 @@ export const getRoom = query({
         statsForPlayer(ctx, duel, duel.player1Id),
         statsForPlayer(ctx, duel, duel.player2Id),
       ]);
-      stats = { player1, player2, startHp: START_HP };
+      stats = { player1, player2 };
     }
 
     return {
@@ -352,6 +343,7 @@ export const getRoom = query({
       pendingCast,
       stats,
       startHp: START_HP,
+      turnMs: TURN_MS,
     };
   },
 });

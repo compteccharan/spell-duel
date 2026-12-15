@@ -50,6 +50,10 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     null,
   );
   const appliedRef = useRef<Id<"spells"> | null>(null);
+  const youHpRef = useRef(youHp);
+  const dummyHpRef = useRef(dummyHp);
+  youHpRef.current = youHp;
+  dummyHpRef.current = dummyHp;
 
   const pendingSpell = useQuery(
     api.judgement.getSpell,
@@ -68,6 +72,8 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     setMatchId(newMatchId());
     setYouHp(START_HP);
     setDummyHp(START_HP);
+    youHpRef.current = START_HP;
+    dummyHpRef.current = START_HP;
     setSpell("");
     setPhase("fighting");
     setFloats([]);
@@ -119,25 +125,25 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
       setFxElement(null);
     }, 700);
 
-    setDummyHp((prev) => {
-      const nextDummy = Math.max(0, prev - judged.damage);
-      pushFloat(judged.damage, "dummy");
-      if (nextDummy <= 0) {
-        setPhase("won");
-        playSound("ko");
-        return nextDummy;
-      }
+    // Pure outcome compute outside setters (StrictMode double-invokes updaters).
+    const nextDummy = Math.max(0, dummyHpRef.current - judged.damage);
+    pushFloat(judged.damage, "dummy");
+    setDummyHp(nextDummy);
+    dummyHpRef.current = nextDummy;
 
-      const retaliate = 5 + Math.floor(Math.random() * 11);
-      setYouHp((youPrev) => {
-        const nextYou = Math.max(0, youPrev - retaliate);
-        pushFloat(retaliate, "you");
-        playSound("hit");
-        if (nextYou <= 0) setPhase("lost");
-        return nextYou;
-      });
-      return nextDummy;
-    });
+    if (nextDummy <= 0) {
+      setPhase("won");
+      playSound("ko");
+      return;
+    }
+
+    const retaliate = 5 + Math.floor(Math.random() * 11);
+    const nextYou = Math.max(0, youHpRef.current - retaliate);
+    pushFloat(retaliate, "you");
+    playSound("hit");
+    setYouHp(nextYou);
+    youHpRef.current = nextYou;
+    if (nextYou <= 0) setPhase("lost");
   }, [pendingSpell, pendingSpellId]);
 
   async function onCast(e?: FormEvent) {

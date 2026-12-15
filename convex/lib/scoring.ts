@@ -39,10 +39,7 @@ const CROSS_CAST_PENALTY = 10;
 const MIN_DAMAGE = 5;
 const MAX_DAMAGE = 30;
 
-/** Shared duel / practice starting HP after AI-judge rebalance. */
-export const START_HP = 180;
-/** Server-authoritative turn length (ms). */
-export const TURN_MS = 20_000;
+export { START_HP, TURN_MS } from "./constants";
 /** Hard cap on a single judged hit. */
 export const MAX_HIT = 60;
 

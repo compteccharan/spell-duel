@@ -8,13 +8,16 @@ export default function HpBar({
   hp,
   side,
   testId,
+  maxHp = START_HP,
 }: {
   label: string;
   hp: number;
   side: "you" | "dummy";
   testId?: string;
+  /** Server startHp from getRoom when in a live room; Practice uses shared constant. */
+  maxHp?: number;
 }) {
-  const pct = Math.max(0, Math.min(100, (hp / START_HP) * 100));
+  const pct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
   return (
     <div className={`fighter fighter-${side}`} data-testid={testId}>
       <div className="fighter-label">{label}</div>
@@ -24,12 +27,12 @@ export default function HpBar({
         role="meter"
         aria-valuenow={hp}
         aria-valuemin={0}
-        aria-valuemax={START_HP}
+        aria-valuemax={maxHp}
       >
         <div className="hp-fill" style={{ width: `${pct}%` }} />
       </div>
       <div className="hp-text">
-        {hp} / {START_HP}
+        {hp} / {maxHp}
       </div>
     </div>
   );

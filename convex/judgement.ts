@@ -7,11 +7,8 @@ import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import {
-  TURN_MS,
-  echoKey,
-  elementsForSpell,
-} from "./lib/scoring";
+import { TURN_MS } from "./lib/constants";
+import { echoKey, elementsForSpell } from "./lib/scoring";
 import {
   type Tier,
   clampTier,
@@ -538,26 +535,6 @@ export const getSpell = query({
       elements: spell.elements ?? [],
       createdAt: spell.createdAt,
       appliedAt: spell.appliedAt ?? null,
-    };
-  },
-});
-
-/** Cache lookup for judge actions (preview does not write cache). */
-export const getCachedJudgement = internalQuery({
-  args: { normalizedKey: v.string() },
-  handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("judgements")
-      .withIndex("by_normalizedKey", (q) =>
-        q.eq("normalizedKey", args.normalizedKey),
-      )
-      .unique();
-    if (!row) return null;
-    return {
-      tier: row.tier,
-      multiplier: row.multiplier,
-      narrationTemplate: row.narrationTemplate,
-      timesCast: row.timesCast,
     };
   },
 });

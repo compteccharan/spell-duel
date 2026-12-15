@@ -75,22 +75,53 @@ const spells = [
   {
     text: "fire ice bolt",
     expect: (r: Preview) => {
+      const order = [
+        "common",
+        "uncommon",
+        "rare",
+        "epic",
+        "legendary",
+        "mythic",
+      ] as const;
       assert.ok(
-        ["common", "uncommon", "rare", "epic", "legendary", "mythic"].includes(
-          r.tier,
-        ),
+        order.includes(r.tier as (typeof order)[number]),
         `unexpected tier ${r.tier}`,
+      );
+      assert.ok(
+        order.indexOf(r.tier as (typeof order)[number]) >=
+          order.indexOf("uncommon"),
+        `fire ice bolt expected uncommon+, got ${r.tier}`,
+      );
+      // Code floor for this spell is well above uncommon min (multi-element combo).
+      assert.ok(
+        r.damage >= 16,
+        `fire ice bolt damage ${r.damage} should beat uncommon floor / near rare band`,
       );
     },
   },
   {
     text: "shadow arcane storm",
     expect: (r: Preview) => {
+      const order = [
+        "common",
+        "uncommon",
+        "rare",
+        "epic",
+        "legendary",
+        "mythic",
+      ] as const;
       assert.ok(
-        ["common", "uncommon", "rare", "epic", "legendary", "mythic"].includes(
-          r.tier,
-        ),
+        order.includes(r.tier as (typeof order)[number]),
         `unexpected tier ${r.tier}`,
+      );
+      assert.ok(
+        order.indexOf(r.tier as (typeof order)[number]) >=
+          order.indexOf("uncommon"),
+        `shadow arcane storm expected uncommon+, got ${r.tier}`,
+      );
+      assert.ok(
+        r.damage >= 16,
+        `shadow arcane storm damage ${r.damage} should beat uncommon floor / near rare band`,
       );
     },
   },

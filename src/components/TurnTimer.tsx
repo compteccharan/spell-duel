@@ -4,10 +4,12 @@ import { TURN_MS } from "../lib/game";
 type Props = {
   deadline: number | null;
   paused?: boolean;
+  /** Server turnMs from getRoom when in a live room; defaults to shared constant. */
+  turnMs?: number;
 };
 
 /** Countdown ring driven only by server turnDeadline. */
-export default function TurnTimer({ deadline, paused }: Props) {
+export default function TurnTimer({ deadline, paused, turnMs = TURN_MS }: Props) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -28,7 +30,7 @@ export default function TurnTimer({ deadline, paused }: Props) {
   }
 
   const remaining = Math.max(0, deadline - now);
-  const pct = Math.max(0, Math.min(100, (remaining / TURN_MS) * 100));
+  const pct = Math.max(0, Math.min(100, (remaining / turnMs) * 100));
   const secs = (remaining / 1000).toFixed(1);
 
   return (
