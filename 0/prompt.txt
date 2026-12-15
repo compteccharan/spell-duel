@@ -1,0 +1,9 @@
+Check that Sentry is initialized from import.meta.env.VITE_SENTRY_DSN before anything else in main.tsx. Add browserTracingIntegration and replayIntegration (tracesSampleRate 1.0, replaysSessionSampleRate 0.1, replaysOnErrorSampleRate 1.0) and wire Sentry.reactErrorHandler() into createRoot if we''re on React 19. Add a temporary "Break the world" test button so I can send a test error, and tell me how to remove it after.
+
+---
+
+Execute the selected diff-tab commit-and-create-pull-request action.
+
+Use the `gh` CLI (e.g. `gh pr create` or `gh pr create --draft`) to create the PR after pushing, or `gh pr edit` to update the existing PR if one already exists for this branch.
+
+If a push or pull request command fails because git or the forge''s CLI can''t authenticate, stop: tell the user which command failed and its error, and ask how they want to continue. Don''t look for credentials yourself (environment variables, git credential helpers and stores, SSH keys, CLI config files); signing in is up to the user. To sign in, point them only to the forge CLI''s own sign-in command or their own credential setup, never to a token in a remote URL or any other file.
