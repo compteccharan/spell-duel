@@ -5,15 +5,22 @@ Every asset in this folder is drawn by code: character grids, scanline spans and
 tiny geometry helpers that end up as crisp-edged SVG rects. No image models, no
 stock art, no dependencies beyond the Python standard library.
 
-    python3 gen_art.py            # rebuilds every SVG + preview.html next to this file
+    python3 art/gen_art.py        # rebuilds shipped SVGs into public/art/
+                                  # preview.html stays under art/
 """
 import math, os, random
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Shipped game assets live next to art.css under public/art/.
+OUT = os.path.normpath(os.path.join(HERE, "..", "public", "art"))
+# Preview page stays out of public/ (paths point at ../public/art/).
+PREVIEW_ROOT = HERE
+ASSET_HREF = "../public/art"
 
-def out(path, text):
-    full = os.path.join(HERE, path)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
+def out(path, text, *, root=None):
+    base = OUT if root is None else root
+    full = os.path.join(base, path)
+    os.makedirs(os.path.dirname(full) if os.path.dirname(full) else base, exist_ok=True)
     with open(full, "w", encoding="utf-8") as f:
         f.write(text)
 
@@ -1864,29 +1871,30 @@ def build_preview():
     badges = "".join('<span class="sd-badge sd-badge--%s"></span>' % t for t in TIERS)
     gems = "".join('<span class="sd-gem sd-gem--%s" style="width:40px;height:40px"></span>' % t for t in TIERS)
     layer_names = ["sky", "stars", "moon", "far", "mid", "fog", "ground", "pillars"]
-    layers = "".join('<figure><div class="chk"><img src="scene/layer_%s.svg" alt=""></div><figcaption>layer_%s.svg</figcaption></figure>' % (n, n) for n in layer_names)
+    A = ASSET_HREF
+    layers = "".join('<figure><div class="chk"><img src="%s/scene/layer_%s.svg" alt=""></div><figcaption>layer_%s.svg</figcaption></figure>' % (A, n, n) for n in layer_names)
     stage_layers = "".join('<div class="sd-scene__layer sd-scene__layer--%s"></div>' % n for n in layer_names)
     wiz_strip = ""
     for who in ("player", "rival"):
         wiz_strip += '<div class="strip"><h5>%s</h5>' % who
-        wiz_strip += "".join('<figure><img class="sd-pixel" src="sprites/%s_%s.svg" width="96" height="96" alt=""><figcaption>%s</figcaption></figure>' % (who, f, f) for f in FRAME_ORDER)
+        wiz_strip += "".join('<figure><img class="sd-pixel" src="%s/sprites/%s_%s.svg" width="96" height="96" alt=""><figcaption>%s</figcaption></figure>' % (A, who, f, f) for f in FRAME_ORDER)
         wiz_strip += '<figure><div class="sd-sprite sd-sprite--%s is-idle"></div><figcaption>.is-idle</figcaption></figure>' % who
         wiz_strip += '<figure><div class="sd-sprite sd-sprite--%s is-cast" style="animation-iteration-count:infinite;animation-duration:1s"></div><figcaption>.is-cast</figcaption></figure>' % who
         wiz_strip += '<figure><div class="sd-sprite sd-sprite--%s is-hit" style="animation-iteration-count:infinite;animation-duration:1.2s"></div><figcaption>.is-hit</figcaption></figure></div>' % who
     wiz_strip += '<div class="strip"><h5>training dummy</h5>' + "".join(
-        '<figure><img class="sd-pixel" src="sprites/dummy_%s.svg" width="96" height="96" alt=""><figcaption>%s</figcaption></figure>' % (f, f) for f in ("idle0", "idle1", "hit"))
+        '<figure><img class="sd-pixel" src="%s/sprites/dummy_%s.svg" width="96" height="96" alt=""><figcaption>%s</figcaption></figure>' % (A, f, f) for f in ("idle0", "idle1", "hit"))
     wiz_strip += '<figure><div class="sd-sprite sd-sprite--dummy is-idle"></div><figcaption>.is-idle</figcaption></figure>'
     wiz_strip += '<figure><div class="sd-sprite sd-sprite--dummy is-hit" style="animation-iteration-count:infinite;animation-duration:1.2s"></div><figcaption>.is-hit</figcaption></figure></div>'
-    html = PREVIEW_TEMPLATE.replace("@ENDSCRIPT@", "<" + "/script>")
+    html = PREVIEW_TEMPLATE.replace("@ENDSCRIPT@", "<" + "/script>").replace("@ASSET@", A)
     for k, v in (("@RING@", ring_inline), ("@SIGILS@", sigil_tiles), ("@CARDS@", cards), ("@BANNERS@", banners), ("@BADGES@", badges), ("@GEMS@", gems),
                  ("@LAYERS@", layers), ("@STAGE_LAYERS@", stage_layers), ("@WIZ@", wiz_strip)):
         html = html.replace(k, v)
-    out("preview.html", html)
+    out("preview.html", html, root=PREVIEW_ROOT)
 
 PREVIEW_TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Spell Duel art pack preview</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="art.css">
+<link rel="stylesheet" href="@ASSET@/art.css">
 <style>
   *{box-sizing:border-box} html{background:#07041c}
   body{margin:0;color:#d9d3ff;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -1970,10 +1978,10 @@ PREVIEW_TEMPLATE = r"""<!doctype html>
   <div class="sd-rune sd-rune--gold" style="--rs:250px"><i class="sd-rune__outer"></i><i class="sd-rune__mid"></i><i class="sd-rune__inner"></i></div>
 </div>
 <div class="row" style="margin-top:14px">
-  <div class="fxbox"><img class="ghost" src="fx/impact_burst.svg" alt=""><div class="sd-fx sd-fx--burst" data-fx></div></div>
-  <div class="fxbox"><img class="ghost" src="fx/impact_shards.svg" alt=""><div class="sd-fx sd-fx--shards" data-fx></div></div>
-  <div class="fxbox"><img class="ghost" src="fx/impact_bolt.svg" alt=""><div class="sd-fx sd-fx--bolt" data-fx></div></div>
-  <div class="fxbox"><img class="ghost" src="fx/impact_void.svg" alt=""><div class="sd-fx sd-fx--void" data-fx></div></div>
+  <div class="fxbox"><img class="ghost" src="@ASSET@/fx/impact_burst.svg" alt=""><div class="sd-fx sd-fx--burst" data-fx></div></div>
+  <div class="fxbox"><img class="ghost" src="@ASSET@/fx/impact_shards.svg" alt=""><div class="sd-fx sd-fx--shards" data-fx></div></div>
+  <div class="fxbox"><img class="ghost" src="@ASSET@/fx/impact_bolt.svg" alt=""><div class="sd-fx sd-fx--bolt" data-fx></div></div>
+  <div class="fxbox"><img class="ghost" src="@ASSET@/fx/impact_void.svg" alt=""><div class="sd-fx sd-fx--void" data-fx></div></div>
   <div class="fxbox" style="width:150px"><i class="sd-flame" style="left:50px;top:90px"></i><i class="sd-flame" style="left:12px;top:130px;zoom:.6"></i></div>
 </div>
 

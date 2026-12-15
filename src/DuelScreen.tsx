@@ -81,6 +81,9 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
   const youHpRef = useRef(youHp);
   const dummyHpRef = useRef(dummyHp);
   const resultSoundRef = useRef(false);
+  /** Bumps on rematch/unmount so stale combat timers/callbacks no-op. */
+  const matchEpochRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
   youHpRef.current = youHp;
   dummyHpRef.current = dummyHp;
 
@@ -89,9 +92,27 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     pendingSpellId ? { spellId: pendingSpellId } : "skip",
   );
 
+  function clearCombatTimers() {
+    for (const id of timersRef.current) window.clearTimeout(id);
+    timersRef.current = [];
+  }
+
+  function scheduleCombat(ms: number, fn: () => void, epoch: number) {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      if (matchEpochRef.current !== epoch) return;
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+  }
+
   useEffect(() => {
     startAmbient();
-    return () => stopAmbient();
+    return () => {
+      matchEpochRef.current += 1;
+      clearCombatTimers();
+      stopAmbient();
+    };
   }, []);
 
   useEffect(() => {
@@ -101,16 +122,20 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     else playDefeat();
   }, [phase]);
 
-  function pushFloat(value: number, side: "you" | "dummy") {
+  function pushFloat(value: number, side: "you" | "dummy", epoch: number) {
     const id = Date.now() + Math.random();
     setFloats((prev) => [...prev, { id, value, side }]);
-    window.setTimeout(() => {
-      setFloats((prev) => prev.filter((f) => f.id !== id));
-    }, 900);
+    scheduleCombat(
+      900,
+      () => setFloats((prev) => prev.filter((f) => f.id !== id)),
+      epoch,
+    );
   }
 
   function rematch() {
     playUiClick();
+    matchEpochRef.current += 1;
+    clearCombatTimers();
     setMatchId(newMatchId());
     setYouHp(START_HP);
     setDummyHp(START_HP);
@@ -140,6 +165,7 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     if (appliedRef.current === pendingSpellId) return;
     appliedRef.current = pendingSpellId;
 
+    const epoch = matchEpochRef.current;
     const judged = {
       text: pendingSpell.text,
       damage: pendingSpell.damage,
@@ -150,7 +176,7 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     };
 
     setJudging(false);
-    setBusy(false);
+    // Keep busy/input locked until retaliation (or KO) completes.
     setPendingSpellId(null);
     setLastCast(judged);
     setSpell("");
@@ -166,57 +192,75 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
       tier === "epic" || tier === "legendary" || tier === "mythic";
 
     // Cast SFX already played on submit; reveal + impact follow the announcer.
-    window.setTimeout(() => playTierReveal(tier), 300);
+    scheduleCombat(300, () => playTierReveal(tier), epoch);
     if (tier === "common" && judged.damage <= 8) {
-      window.setTimeout(() => playFizzle(), 180);
+      scheduleCombat(180, () => playFizzle(), epoch);
     }
 
     if (big) {
       setShake(true);
       setFlash(true);
-      window.setTimeout(() => {
-        setShake(false);
-        setFlash(false);
-      }, 500);
+      scheduleCombat(
+        500,
+        () => {
+          setShake(false);
+          setFlash(false);
+        },
+        epoch,
+      );
     }
 
     const fx = impactFxForElement(el, tier);
-    window.setTimeout(() => {
-      setDummyState("hit");
-      setImpactKind(fx);
-      setImpactKey((k) => k + 1);
-      playImpact(tier);
-    }, 520);
+    scheduleCombat(
+      520,
+      () => {
+        setDummyState("hit");
+        setImpactKind(fx);
+        setImpactKey((k) => k + 1);
+        playImpact(tier);
+      },
+      epoch,
+    );
 
-    window.setTimeout(() => {
-      setCasting(false);
-      setFxElement(null);
-    }, 900);
+    scheduleCombat(
+      900,
+      () => {
+        setCasting(false);
+        setFxElement(null);
+      },
+      epoch,
+    );
 
     const nextDummy = Math.max(0, dummyHpRef.current - judged.damage);
-    pushFloat(judged.damage, "dummy");
+    pushFloat(judged.damage, "dummy", epoch);
     setDummyHp(nextDummy);
     dummyHpRef.current = nextDummy;
 
     if (nextDummy <= 0) {
       setDummyState("ko");
       setPhase("won");
+      setBusy(false);
       return;
     }
 
-    window.setTimeout(() => {
-      const retaliate = 5 + Math.floor(Math.random() * 11);
-      const nextYou = Math.max(0, youHpRef.current - retaliate);
-      pushFloat(retaliate, "you");
-      setYouState("hit");
-      playImpact("common");
-      setYouHp(nextYou);
-      youHpRef.current = nextYou;
-      if (nextYou <= 0) {
-        setYouState("ko");
-        setPhase("lost");
-      }
-    }, 750);
+    scheduleCombat(
+      750,
+      () => {
+        const retaliate = 5 + Math.floor(Math.random() * 11);
+        const nextYou = Math.max(0, youHpRef.current - retaliate);
+        pushFloat(retaliate, "you", epoch);
+        setYouState("hit");
+        playImpact("common");
+        setYouHp(nextYou);
+        youHpRef.current = nextYou;
+        if (nextYou <= 0) {
+          setYouState("ko");
+          setPhase("lost");
+        }
+        setBusy(false);
+      },
+      epoch,
+    );
   }, [pendingSpell, pendingSpellId]);
 
   async function onCast(e?: FormEvent) {

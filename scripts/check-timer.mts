@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { ConvexHttpClient } from "convex/browser";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api.js";
+import { cacheKey } from "../convex/lib/scoring.ts";
 
 const url = process.env.CONVEX_URL?.trim();
 if (!url) {
@@ -30,6 +31,32 @@ function errData(error: unknown): string {
   return String(error);
 }
 
+function parseJsonObject(out: string): unknown {
+  const start = out.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = start; i < out.length; i++) {
+    const c = out[i]!;
+    if (inString) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === "{") depth += 1;
+    else if (c === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return JSON.parse(out.slice(start, i + 1));
+      }
+    }
+  }
+  return null;
+}
+
 function convexRun(fn: string, args: Record<string, unknown>): unknown {
   const argsJson = JSON.stringify(args);
   const result = spawnSync("npx", ["convex", "run", fn, argsJson], {
@@ -43,16 +70,13 @@ function convexRun(fn: string, args: Record<string, unknown>): unknown {
     );
   }
   const out = (result.stdout || "").trim();
-  const start = out.lastIndexOf("{");
-  const end = out.lastIndexOf("}");
-  if (start < 0 || end <= start) {
-    // Some mutations return nothing useful — allow empty / non-JSON.
-    if (!out) return null;
-    const asBool = out === "true" || out === "false" ? out === "true" : null;
-    if (asBool != null) return asBool;
-    return out;
-  }
-  return JSON.parse(out.slice(start, end + 1));
+  const parsed = parseJsonObject(out);
+  if (parsed != null) return parsed;
+  // Some mutations return nothing useful — allow empty / non-JSON.
+  if (!out) return null;
+  const asBool = out === "true" || out === "false" ? out === "true" : null;
+  if (asBool != null) return asBool;
+  return out;
 }
 
 async function expectReject(
@@ -221,6 +245,137 @@ async function openDuel() {
   await client.mutation(api.rooms.leaveRoom, {
     roomCode: code,
     guestId: hostId,
+  });
+}
+
+// --- judgements cache must store {opponent}, never a prior foe display name ---
+{
+  const attacker = "AttackerName";
+  const spellText = `cacheleak spark ${crypto.randomUUID().slice(0, 8)}`;
+  const key = cacheKey(spellText);
+  assert.ok(key, "cache key non-empty");
+  convexRun("testHelpers:deleteJudgementByKey", { normalizedKey: key });
+
+  const hostId = guest("cache-host");
+  const foeId = guest("cache-foe");
+  const created = await client.mutation(api.rooms.createRoom, {
+    guestId: hostId,
+    displayName: "CacheHost",
+  });
+  const code = created.code;
+  await client.mutation(api.rooms.joinRoom, {
+    code,
+    guestId: foeId,
+    displayName: attacker,
+    explicit: true,
+  });
+  const snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
+  assert.ok(snap?.duel?.status === "active", "cache-leak duel active");
+  const duelId = snap!.duel!.duelId;
+
+  const stuck = convexRun("testHelpers:createStuckPendingCast", {
+    duelId,
+    text: spellText,
+  }) as { ok?: boolean; spellId?: string };
+  assert.equal(stuck.ok, true, "cache-leak pending created");
+  assert.ok(stuck.spellId);
+
+  const applied = convexRun("judgement:applyJudgement", {
+    spellId: stuck.spellId,
+    tier: "rare",
+    multiplier: 0.5,
+    narration: `CacheHost blasted ${attacker} with a cacheleak spark`,
+    fromCache: false,
+    cacheResult: true,
+  }) as { ok?: boolean; narration?: string };
+  assert.equal(applied.ok, true, "cache-leak apply ok");
+  assert.ok(applied.narration, "first apply narration present");
+  // This duel may show AttackerName in the live line; the cache must not.
+
+  const cached = convexRun("testHelpers:getJudgementByKey", {
+    normalizedKey: key,
+  }) as { narrationTemplate?: string } | null;
+  assert.ok(cached, "judgement cache row present");
+  assert.ok(
+    cached!.narrationTemplate?.includes("{opponent}"),
+    `cache template must contain {opponent}: ${cached!.narrationTemplate}`,
+  );
+  assert.ok(
+    !cached!.narrationTemplate?.includes(attacker),
+    `cache template must not contain ${attacker}: ${cached!.narrationTemplate}`,
+  );
+
+  // Practice cast of the same spell must not surface AttackerName.
+  const practice = await client.mutation(api.spells.castSpell, {
+    text: spellText,
+    player: `practice-${crypto.randomUUID()}`,
+    guestId: guest("practice"),
+    displayName: "PracticeCaster",
+  });
+  let practiceNarration: string | null = null;
+  for (let i = 0; i < 40; i++) {
+    const row = await client.query(api.judgement.getSpell, {
+      spellId: practice.spellId,
+    });
+    if (row && row.status === "applied") {
+      practiceNarration = row.narration;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.ok(practiceNarration, "practice cast applied");
+  assert.ok(
+    !practiceNarration!.includes(attacker),
+    `practice narration must not leak ${attacker}: ${practiceNarration}`,
+  );
+
+  // Second room opponent must not see AttackerName from cache.
+  const host2 = guest("cache-host2");
+  const foe2 = guest("cache-foe2");
+  const created2 = await client.mutation(api.rooms.createRoom, {
+    guestId: host2,
+    displayName: "CacheHost2",
+  });
+  await client.mutation(api.rooms.joinRoom, {
+    code: created2.code,
+    guestId: foe2,
+    displayName: "OtherRival",
+    explicit: true,
+  });
+  const snap2 = await client.query(api.rooms.getRoom, {
+    code: created2.code,
+    guestId: host2,
+  });
+  const stuck2 = convexRun("testHelpers:createStuckPendingCast", {
+    duelId: snap2!.duel!.duelId,
+    text: spellText,
+  }) as { ok?: boolean; spellId?: string };
+  assert.equal(stuck2.ok, true);
+  const applied2 = convexRun("judgement:applyJudgement", {
+    spellId: stuck2.spellId,
+    tier: "rare",
+    multiplier: 0.5,
+    narration: cached!.narrationTemplate,
+    fromCache: true,
+    cacheResult: true,
+  }) as { ok?: boolean; narration?: string };
+  assert.equal(applied2.ok, true);
+  assert.ok(
+    !applied2.narration?.includes(attacker),
+    `second room narration must not leak ${attacker}: ${applied2.narration}`,
+  );
+  assert.ok(
+    applied2.narration?.includes("OtherRival"),
+    `second narration must use OtherRival: ${applied2.narration}`,
+  );
+
+  await client.mutation(api.rooms.leaveRoom, {
+    roomCode: code,
+    guestId: hostId,
+  });
+  await client.mutation(api.rooms.leaveRoom, {
+    roomCode: created2.code,
+    guestId: host2,
   });
 }
 

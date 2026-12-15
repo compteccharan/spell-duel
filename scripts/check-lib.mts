@@ -8,11 +8,14 @@ import { baseDamage, cacheKey } from "../convex/lib/scoring.ts";
 import {
   CASTER_TOKEN,
   DEFAULT_OPPONENT_NAME,
+  OPPONENT_TOKEN,
   TIERS,
+  ensureOpponentPlaceholder,
   fallbackNarration,
   fallbackNarrationTemplates,
   fillNarrationTemplate,
   narrationTemplateFromLine,
+  toCacheNarrationTemplate,
 } from "../convex/lib/tiers.ts";
 
 {
@@ -77,18 +80,103 @@ import {
         !/\bDummy\b/i.test(template),
         `fallback template for ${tier} must not contain Dummy: ${template}`,
       );
+      assert.ok(
+        template.includes(CASTER_TOKEN),
+        `fallback template for ${tier} must use {caster}: ${template}`,
+      );
     }
-    const roomLine = fallbackNarration(tier, "HostWizard", "RivalMage");
+    const withOpponent = fallbackNarrationTemplates(tier).find((t) =>
+      t.includes(OPPONENT_TOKEN),
+    );
+    assert.ok(
+      withOpponent,
+      `tier ${tier} must have at least one {opponent} fallback template`,
+    );
+    const roomLine = fillNarrationTemplate(
+      withOpponent!,
+      "HostWizard",
+      "RivalMage",
+    );
+    assert.ok(
+      roomLine.includes("RivalMage"),
+      `room fallback for ${tier} must use rival name: ${roomLine}`,
+    );
     assert.ok(
       !/\bDummy\b/i.test(roomLine),
       `room fallback for ${tier} must not say Dummy: ${roomLine}`,
     );
   }
-  const practiceLine = fallbackNarration("common", "HostWizard", DEFAULT_OPPONENT_NAME);
-  assert.ok(
-    /\bDummy\b/i.test(practiceLine) || !practiceLine.includes("{opponent}"),
-    "practice may still use the Dummy when that is the opponent name",
+  // Practice fallback (default opponent) must say "the Dummy".
+  const practiceTemplate = fallbackNarrationTemplates("common").find((t) =>
+    t.includes(OPPONENT_TOKEN),
+  )!;
+  const practiceLine = fillNarrationTemplate(
+    practiceTemplate,
+    "HostWizard",
+    DEFAULT_OPPONENT_NAME,
   );
+  assert.ok(
+    practiceLine.includes("the Dummy"),
+    `practice fallback must say "the Dummy": ${practiceLine}`,
+  );
+  assert.equal(DEFAULT_OPPONENT_NAME, "the Dummy");
+  // Random practice pick may omit {opponent}; when the default is used, Dummy is fine.
+  const practiceRandom = fallbackNarration(
+    "common",
+    "HostWizard",
+    DEFAULT_OPPONENT_NAME,
+  );
+  assert.ok(
+    !practiceRandom.includes("RivalMage"),
+    `practice random must not invent a rival: ${practiceRandom}`,
+  );
+}
+
+{
+  // Opponent name → {opponent} before cache; Dummy literal too.
+  const line = `HostWizard blasted AttackerName with a spark while the Dummy watched`;
+  const cached = toCacheNarrationTemplate(line, "HostWizard", "AttackerName");
+  assert.ok(cached, "template must be cacheable");
+  assert.ok(
+    cached!.includes(OPPONENT_TOKEN),
+    `cache template must contain {opponent}: ${cached}`,
+  );
+  assert.ok(
+    !cached!.includes("AttackerName"),
+    `cache template must not leak AttackerName: ${cached}`,
+  );
+  assert.ok(
+    !/\bthe Dummy\b/i.test(cached!),
+    `cache template must not keep Dummy literal: ${cached}`,
+  );
+  const practiceFill = fillNarrationTemplate(
+    cached!,
+    "PracticeCaster",
+    DEFAULT_OPPONENT_NAME,
+  );
+  assert.ok(
+    practiceFill.includes("the Dummy"),
+    `practice fill uses the Dummy: ${practiceFill}`,
+  );
+  assert.ok(
+    !practiceFill.includes("AttackerName"),
+    `practice fill must not leak AttackerName: ${practiceFill}`,
+  );
+  const otherFill = fillNarrationTemplate(cached!, "HostWizard", "OtherRival");
+  assert.ok(
+    otherFill.includes("OtherRival"),
+    `room fill uses current rival: ${otherFill}`,
+  );
+  assert.ok(
+    !otherFill.includes("AttackerName"),
+    `other rival fill must not leak AttackerName: ${otherFill}`,
+  );
+
+  const scrubbed = ensureOpponentPlaceholder(
+    "a bolt hit AttackerName hard",
+    "AttackerName",
+  );
+  assert.equal(scrubbed, `a bolt hit ${OPPONENT_TOKEN} hard`);
 }
 
 console.log("check-lib: ok");

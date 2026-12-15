@@ -112,8 +112,10 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   }, [room, code, guestId, displayName, joinRoom]);
 
   // Ambient while in an open room arena (waiting or fighting).
+  // Key on a boolean so Convex snapshot updates do not restart ambient.
+  const roomOpen = Boolean(room && room.status !== "closed");
   useEffect(() => {
-    if (!room || room.status === "closed") {
+    if (!roomOpen) {
       if (ambientOn.current) {
         stopAmbient();
         ambientOn.current = false;
@@ -130,7 +132,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         ambientOn.current = false;
       }
     };
-  }, [room]);
+  }, [roomOpen]);
 
   // Damage floats + FX: baseline from first snapshot so reload does not replay old casts.
   useEffect(() => {

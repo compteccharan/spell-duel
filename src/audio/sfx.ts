@@ -11,16 +11,18 @@
  *   sounds never clip.
  */
 
+import { TIERS, type Tier, normTier } from "../../convex/lib/tierList";
+
 export type Element =
   | "fire" | "ice" | "lightning" | "earth" | "wind"
   | "water" | "shadow" | "light" | "arcane" | "nature";
 
-export type Tier = "common" | "uncommon" | "rare" | "epic" | "legendary" | "mythic";
+export type { Tier };
+export { TIERS, normTier };
 
 export const ELEMENTS: readonly Element[] = [
   "fire", "ice", "lightning", "earth", "wind", "water", "shadow", "light", "arcane", "nature",
 ];
-export const TIERS: readonly Tier[] = ["common", "uncommon", "rare", "epic", "legendary", "mythic"];
 
 const STORAGE_KEY = "spellduel.audio";
 
@@ -619,11 +621,6 @@ const CASTS: Record<Element, (e: Engine) => void> = {
 // ---------------------------------------------------------------------------
 
 const tierIndex = (tier: Tier): number => Math.max(0, TIERS.indexOf(tier));
-
-function normTier(tier: string): Tier {
-  const t = String(tier).toLowerCase().replace("mythical", "mythic") as Tier;
-  return TIERS.includes(t) ? t : "common";
-}
 
 function normElement(el: string): Element {
   const k = String(el).toLowerCase() as Element;

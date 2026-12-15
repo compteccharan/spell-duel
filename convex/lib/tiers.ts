@@ -4,17 +4,9 @@ import {
   MAX_HIT,
   MIN_DAMAGE,
 } from "./scoring.ts";
+import { TIERS, type Tier, normTier } from "./tierList.ts";
 
-export const TIERS = [
-  "common",
-  "uncommon",
-  "rare",
-  "epic",
-  "legendary",
-  "mythic",
-] as const;
-
-export type Tier = (typeof TIERS)[number];
+export { TIERS, type Tier, normTier };
 
 /** Shared Convex validator derived from TIERS (schema + mutations). */
 export const tierValidator = v.union(
@@ -54,24 +46,24 @@ const FALLBACK_NARRATION: Record<Tier, readonly string[]> = {
     `${CASTER_TOKEN} lofted a sad little puff that ${OPPONENT_TOKEN} yawned at`,
   ],
   uncommon: [
-    `${CASTER_TOKEN} whipped up a tidy cantrip that clipped the rival's cloak`,
+    `${CASTER_TOKEN} whipped up a tidy cantrip that clipped ${OPPONENT_TOKEN}'s cloak`,
     `${CASTER_TOKEN} landed a cheeky jab of magic — not fancy, but it stung`,
   ],
   rare: [
-    `${CASTER_TOKEN} threaded a sharp weave of power that forced a stumble`,
+    `${CASTER_TOKEN} threaded a sharp weave of power that forced ${OPPONENT_TOKEN} to stumble`,
     `${CASTER_TOKEN} cracked a bright volley that lit the arena`,
   ],
   epic: [
-    `${CASTER_TOKEN} unleashed a roaring cascade that shook the rival's stance`,
+    `${CASTER_TOKEN} unleashed a roaring cascade that shook ${OPPONENT_TOKEN}'s stance`,
     `${CASTER_TOKEN} summoned a storm-laced strike that tore across the floor`,
   ],
   legendary: [
-    `${CASTER_TOKEN} called down blazing glory that made the duel gasp`,
+    `${CASTER_TOKEN} called down blazing glory that made ${OPPONENT_TOKEN} gasp`,
     `${CASTER_TOKEN} forged a legendary lance of light that nearly ended it`,
   ],
   mythic: [
     `${CASTER_TOKEN} tore open mythic fury that threatened to rewrite the duel`,
-    `${CASTER_TOKEN} summoned the raging thunder to decimate the opponent`,
+    `${CASTER_TOKEN} summoned the raging thunder to decimate ${OPPONENT_TOKEN}`,
   ],
 };
 
@@ -132,6 +124,42 @@ export function sanitizeNarration(
   return text || `${casterName} cast a spell that fizzled into sparks`;
 }
 
+/** Strip control chars, collapse spaces, cap length (prompt + display fill). */
+export function sanitizeOpponentName(raw: string, maxLen = 24): string {
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function wholeWordReplace(
+  text: string,
+  needle: string,
+  replacement: string,
+): string {
+  if (!needle) return text;
+  return text.replace(
+    new RegExp(
+      `(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}(?![\\p{L}\\p{N}])`,
+      "gu",
+    ),
+    replacement,
+  );
+}
+
+function wholeWordPresent(text: string, needle: string): boolean {
+  if (!needle) return false;
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}(?![\\p{L}\\p{N}])`,
+    "u",
+  ).test(text);
+}
+
 /**
  * Cache form: keep {caster} if present; otherwise replace only whole-word,
  * Unicode-aware, case-sensitive occurrences of the exact caster name.
@@ -142,11 +170,7 @@ export function narrationTemplateFromLine(
 ): string {
   if (!casterName) return narration;
   if (narration.includes(CASTER_TOKEN)) return narration;
-  const escaped = casterName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return narration.replace(
-    new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu"),
-    CASTER_TOKEN,
-  );
+  return wholeWordReplace(narration, casterName, CASTER_TOKEN);
 }
 
 /**
@@ -164,37 +188,96 @@ export function ensureCasterPlaceholder(
   return `${CASTER_TOKEN} ${raw}`.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Cache form: replace whole-word opponent name and the Practice literal
+ * "the Dummy" with {opponent}.
+ */
+export function narrationTemplateFromOpponentLine(
+  narration: string,
+  opponentName: string,
+): string {
+  let line = narration;
+  if (opponentName && opponentName !== DEFAULT_OPPONENT_NAME) {
+    line = wholeWordReplace(line, opponentName, OPPONENT_TOKEN);
+  }
+  line = line.replace(/\bthe Dummy\b/gi, OPPONENT_TOKEN);
+  return line;
+}
+
+/** Ensure {opponent} when a known foe name / Dummy literal is present. */
+export function ensureOpponentPlaceholder(
+  narration: string,
+  opponentName: string,
+): string {
+  return narrationTemplateFromOpponentLine(narration, opponentName);
+}
+
+/** True when a real name / Dummy literal remains after placeholder conversion. */
+export function hasUnmappedNameLeftover(
+  template: string,
+  casterName: string,
+  opponentName: string,
+): boolean {
+  if (wholeWordPresent(template, casterName)) return true;
+  if (
+    opponentName &&
+    opponentName !== DEFAULT_OPPONENT_NAME &&
+    wholeWordPresent(template, opponentName)
+  ) {
+    return true;
+  }
+  if (/\bthe Dummy\b/i.test(template)) return true;
+  return false;
+}
+
+/**
+ * Build a cache-safe template with {caster}/{opponent}, or null when a
+ * name-like leftover cannot be mapped to a placeholder.
+ */
+export function toCacheNarrationTemplate(
+  narration: string,
+  casterName: string,
+  opponentName: string,
+): string | null {
+  let template = ensureCasterPlaceholder(narration, casterName);
+  template = ensureOpponentPlaceholder(template, opponentName);
+  if (hasUnmappedNameLeftover(template, casterName, opponentName)) {
+    return null;
+  }
+  return template;
+}
+
+export function fillOpponent(
+  template: string,
+  opponentName: string = DEFAULT_OPPONENT_NAME,
+): string {
+  return template.split(OPPONENT_TOKEN).join(opponentName);
+}
+
 export function fillNarrationTemplate(
   template: string,
   casterName: string,
   opponentName: string = DEFAULT_OPPONENT_NAME,
 ): string {
   const withCaster = template.split(CASTER_TOKEN).join(casterName);
-  const withOpponent = withCaster
-    .split(OPPONENT_TOKEN)
-    .join(opponentName);
+  const withOpponent = fillOpponent(withCaster, opponentName);
   return sanitizeNarration(withOpponent, casterName);
 }
 
-/** ensureCasterPlaceholder + fillNarrationTemplate in one step. */
+/** ensureCaster/Opponent placeholders + fillNarrationTemplate in one step. */
 export function fillCaster(
   narration: string,
   casterName: string,
   opponentName: string = DEFAULT_OPPONENT_NAME,
 ): string {
-  let line = fillNarrationTemplate(
-    ensureCasterPlaceholder(narration, casterName),
+  return fillNarrationTemplate(
+    ensureOpponentPlaceholder(
+      ensureCasterPlaceholder(narration, casterName),
+      opponentName,
+    ),
     casterName,
     opponentName,
   );
-  // Room safety: never leave "the Dummy" when the foe has a real name.
-  if (
-    opponentName !== DEFAULT_OPPONENT_NAME &&
-    /\bthe Dummy\b/i.test(line)
-  ) {
-    line = line.replace(/\bthe Dummy\b/gi, opponentName);
-  }
-  return line;
 }
 
 export function fallbackNarration(

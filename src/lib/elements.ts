@@ -1,7 +1,10 @@
 /**
- * Client-side element helpers. Mirrors convex/lib/scoring ELEMENT_KEYWORDS
- * (holy → light for art/sfx which use "light").
+ * Client-side element helpers. Keywords / derive come from convex/lib/scoring
+ * (holy → light for art/sfx which use "light"). Prefer server-sent elements
+ * on each cast via resolveCastElement.
  */
+
+import { elementsForSpell } from "../../convex/lib/scoring";
 
 export const SPELL_ELEMENTS = [
   "fire",
@@ -18,19 +21,6 @@ export const SPELL_ELEMENTS = [
 
 export type SpellElementId = (typeof SPELL_ELEMENTS)[number];
 
-const ELEMENT_KEYWORDS: Record<SpellElementId, readonly string[]> = {
-  fire: ["fire", "flame", "ember", "blaze", "inferno"],
-  ice: ["ice", "frost", "freeze", "glacier", "chill"],
-  lightning: ["lightning", "thunder", "spark", "bolt", "shock"],
-  earth: ["earth", "stone", "quake", "boulder", "crush"],
-  wind: ["wind", "gale", "breeze", "storm", "gust"],
-  water: ["water", "wave", "tide", "ocean", "flood"],
-  shadow: ["shadow", "dark", "void", "night", "gloom"],
-  light: ["holy", "light", "divine", "radiant", "bless"],
-  arcane: ["arcane", "mystic", "rune", "mana", "ward"],
-  nature: ["nature", "vine", "root", "bloom", "thorn"],
-};
-
 /** Map judge/scoring element ids onto art + sfx ids. */
 export function normalizeElement(raw: string | null | undefined): SpellElementId {
   const key = String(raw ?? "")
@@ -43,25 +33,10 @@ export function normalizeElement(raw: string | null | undefined): SpellElementId
   return "arcane";
 }
 
-function tokenize(spell: string): string[] {
-  return spell
-    .toLowerCase()
-    .replace(/[^a-z\s]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
 /** Derive elements from spell text keywords; default [arcane] when none match. */
 export function elementsFromSpellText(spell: string): SpellElementId[] {
-  const words = tokenize(spell);
-  const found: SpellElementId[] = [];
-  for (const [element, keywords] of Object.entries(ELEMENT_KEYWORDS) as [
-    SpellElementId,
-    readonly string[],
-  ][]) {
-    if (words.some((w) => keywords.includes(w))) found.push(element);
-  }
-  return found.length > 0 ? found : ["arcane"];
+  const derived = elementsForSpell(spell).map(normalizeElement);
+  return derived.length > 0 ? derived : ["arcane"];
 }
 
 /**
@@ -74,7 +49,7 @@ export function resolveCastElement(
 ): SpellElementId {
   const fromJudge = (judgeElements ?? [])
     .map((e) => normalizeElement(e))
-    .filter(Boolean);
+    .filter((e) => (SPELL_ELEMENTS as readonly string[]).includes(e));
   if (fromJudge.length > 0) return fromJudge[0]!;
   return elementsFromSpellText(spellText ?? "")[0] ?? "arcane";
 }

@@ -3,7 +3,7 @@ import {
   internalQuery,
   query,
 } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
@@ -11,17 +11,21 @@ import { TURN_MS } from "./lib/constants";
 import { cacheKey, elementsForSpell } from "./lib/scoring";
 import {
   type Tier,
+  DEFAULT_OPPONENT_NAME,
   clampTier,
   ensureCasterPlaceholder,
+  ensureOpponentPlaceholder,
   fallbackNarration,
-  fillCaster,
+  fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
   isEpicPlus,
   isTier,
   sanitizeNarration,
+  sanitizeOpponentName,
   tierFromBaseDamage,
   tierValidator,
+  toCacheNarrationTemplate,
 } from "./lib/tiers";
 import {
   MAX_CONSECUTIVE_FIZZLES,
@@ -34,6 +38,25 @@ const RATE_WINDOW_MS = 60_000;
 const GUEST_LLM_PER_MIN = 12;
 const GLOBAL_LLM_PER_MIN = 120;
 const GLOBAL_RATE_KEY = "__global_llm__";
+
+/**
+ * Load the foe display name for a cast: Practice → DEFAULT_OPPONENT_NAME,
+ * room → sanitized rival name (or default when missing).
+ */
+async function resolveOpponentName(
+  ctx: MutationCtx | QueryCtx,
+  duelId: Id<"duels"> | undefined,
+  casterId: Id<"players"> | undefined,
+): Promise<string> {
+  if (!duelId || !casterId) return DEFAULT_OPPONENT_NAME;
+  const duel = await ctx.db.get(duelId);
+  if (!duel) return DEFAULT_OPPONENT_NAME;
+  const foeId = opponentId(duel, casterId);
+  const foe = await ctx.db.get(foeId);
+  const trimmed = foe?.displayName?.trim();
+  if (!trimmed) return DEFAULT_OPPONENT_NAME;
+  return sanitizeOpponentName(trimmed);
+}
 
 async function scheduleTurnDeadline(
   ctx: MutationCtx,
@@ -82,17 +105,11 @@ export const getCastContext = internalQuery({
       }
     }
 
-    let opponentName = "the Dummy";
-    if (spell.duelId && spell.playerId) {
-      const duel = await ctx.db.get(spell.duelId);
-      if (duel) {
-        const foeId = opponentId(duel, spell.playerId);
-        const foe = await ctx.db.get(foeId);
-        if (foe?.displayName?.trim()) {
-          opponentName = foe.displayName.trim();
-        }
-      }
-    }
+    const opponentName = await resolveOpponentName(
+      ctx,
+      spell.duelId,
+      spell.playerId,
+    );
 
     const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
     const cached =
@@ -295,20 +312,29 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     casterName =
       (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
   }
-  let opponentName = "the Dummy";
-  if (spell.duelId && spell.playerId) {
-    const duelForName = await ctx.db.get(spell.duelId);
-    if (duelForName) {
-      const foeId = opponentId(duelForName, spell.playerId);
-      const foe = await ctx.db.get(foeId);
-      if (foe?.displayName?.trim()) {
-        opponentName = foe.displayName.trim();
-      }
-    }
-  }
+  const opponentName = await resolveOpponentName(
+    ctx,
+    spell.duelId,
+    spell.playerId,
+  );
   const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
-  const template = ensureCasterPlaceholder(args.narration, casterName);
-  const narration = fillCaster(template, casterName, opponentName);
+  // Convert real names → {caster}/{opponent} before cache; skip cache on leftovers.
+  const cacheTemplate = toCacheNarrationTemplate(
+    args.narration,
+    casterName,
+    opponentName,
+  );
+  const displayTemplate =
+    cacheTemplate ??
+    ensureOpponentPlaceholder(
+      ensureCasterPlaceholder(args.narration, casterName),
+      opponentName,
+    );
+  const narration = fillNarrationTemplate(
+    displayTemplate,
+    casterName,
+    opponentName,
+  );
   const base = spell.baseDamage ?? spell.damage;
   const repeated = spell.repeated ?? false;
 
@@ -330,13 +356,16 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     priorMythicSameKey: counts.priorMythicSameKey,
   });
 
-  const shouldCache = args.cacheResult === true && normalizedKey !== "";
+  const shouldCache =
+    args.cacheResult === true &&
+    normalizedKey !== "" &&
+    cacheTemplate != null;
   if (shouldCache) {
     await insertJudgementCache(ctx, {
       normalizedKey,
       tier,
       multiplier,
-      narrationTemplate: template,
+      narrationTemplate: cacheTemplate,
     });
   }
 
@@ -463,17 +492,11 @@ export const watchdogPendingCast = internalMutation({
       casterName =
         (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
     }
-    let opponentName = "the Dummy";
-    if (spell.duelId && spell.playerId) {
-      const duel = await ctx.db.get(spell.duelId);
-      if (duel) {
-        const foeId = opponentId(duel, spell.playerId);
-        const foe = await ctx.db.get(foeId);
-        if (foe?.displayName?.trim()) {
-          opponentName = foe.displayName.trim();
-        }
-      }
-    }
+    const opponentName = await resolveOpponentName(
+      ctx,
+      spell.duelId,
+      spell.playerId,
+    );
     const base = spell.baseDamage ?? spell.damage;
     let tier = tierFromBaseDamage(base);
     const inj = injectionCapTier(spell.text);

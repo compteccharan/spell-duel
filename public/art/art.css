@@ -286,14 +286,15 @@
   .sd-scene__layer--fog, .sd-scene__layer--moon,
   .sd-tier--epic.sd-glow, .sd-tier--legendary.sd-glow, .sd-tier--mythic.sd-glow, .sd-tier-text.sd-tier--mythic,
   .sd-hp.is-low .sd-hp__fill, .sd-ring-wrap .sd-ring__runes { animation: none !important; }
-  /* one-shot effects collapse to a quick fade so state changes are still visible */
-  .sd-sprite.is-cast { animation: sd-cast-rm .72s step-end 1; }
-  .sd-sprite.is-hit, .sd-sprite--rival.is-hit { animation: none; }
+  /* one-shot effects: keep a tiny finite animation so animationend still fires */
+  .sd-sprite.is-cast { animation: sd-cast-rm .01s step-end 1; }
+  .sd-sprite.is-hit, .sd-sprite--rival.is-hit { animation: sd-hit-rm .01s linear 1; }
   .sd-fx.is-play, .sd-reveal, .sd-dmg { animation-name: sd-fade-rm !important; animation-duration: .6s !important; animation-timing-function: linear !important; }
   .sd-scene.is-shake { animation: none; } .sd-scene.is-flash::before { animation-duration: .01s; }
   .sd-hp__fill, .sd-hp__trail { transition: none; }
   .sd-tier--mythic.sd-glow { filter: drop-shadow(0 0 10px var(--tier-glow)); }
   .sd-ring-wrap.is-urgent .sd-ring__num { animation: none; }
 }
-@keyframes sd-cast-rm { 0% { background-position-x: calc(var(--fw) * -3); } 100% { background-position-x: calc(var(--fw) * -3); } }
+@keyframes sd-cast-rm { 0% { background-position-x: calc(var(--fw) * -3); opacity: 1; } 100% { background-position-x: calc(var(--fw) * -3); opacity: 1; } }
+@keyframes sd-hit-rm { 0% { opacity: 1; filter: none; } 100% { opacity: 1; filter: none; } }
 @keyframes sd-fade-rm { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }

@@ -15,6 +15,7 @@ import type * as lib_constants from "../lib/constants.js";
 import type * as lib_duel from "../lib/duel.js";
 import type * as lib_roomCode from "../lib/roomCode.js";
 import type * as lib_scoring from "../lib/scoring.js";
+import type * as lib_tierList from "../lib/tierList.js";
 import type * as lib_tiers from "../lib/tiers.js";
 import type * as rooms from "../rooms.js";
 import type * as spells from "../spells.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   "lib/duel": typeof lib_duel;
   "lib/roomCode": typeof lib_roomCode;
   "lib/scoring": typeof lib_scoring;
+  "lib/tierList": typeof lib_tierList;
   "lib/tiers": typeof lib_tiers;
   rooms: typeof rooms;
   spells: typeof spells;

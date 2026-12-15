@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { normTier } from "../../convex/lib/tierList";
 import type { SpellTier } from "./types";
 
 type Props = {
@@ -8,22 +9,6 @@ type Props = {
   /** Small chip next to cast lines. */
   small?: boolean;
 };
-
-const TIERS = [
-  "common",
-  "uncommon",
-  "rare",
-  "epic",
-  "legendary",
-  "mythic",
-] as const;
-
-function normTier(tier: string): (typeof TIERS)[number] {
-  const key = String(tier).toLowerCase().replace("mythical", "mythic");
-  return (TIERS as readonly string[]).includes(key)
-    ? (key as (typeof TIERS)[number])
-    : "common";
-}
 
 /** Tier badge from public/art/tiers (pixel pill with gem). */
 export function TierFrame({
