@@ -42,11 +42,11 @@ export default defineSchema({
     .index("by_status", ["status"]),
 
   spells: defineTable({
-    normalizedText: v.string(),
-    castCount: v.number(),
-    lastCastAt: v.number(),
+    text: v.string(),
+    player: v.string(),
+    damage: v.number(),
     createdAt: v.number(),
   })
-    .index("by_normalizedText", ["normalizedText"])
-    .index("by_castCount", ["castCount"]),
+    .index("by_player", ["player"])
+    .index("by_createdAt", ["createdAt"]),
 });
