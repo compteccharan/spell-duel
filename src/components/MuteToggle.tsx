@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { unlockMusicFromGesture } from "../audio/music";
 import { isMuted, toggleMuted, unlockAudio } from "../audio/sfx";
 
 type Props = {
@@ -17,6 +18,7 @@ export default function MuteToggle({ className = "" }: Props) {
 
   function onToggle() {
     unlockAudio();
+    unlockMusicFromGesture();
     setMutedState(toggleMuted());
   }
 

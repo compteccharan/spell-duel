@@ -29,8 +29,6 @@ import {
   playImpact,
   playUiClick,
   playVictory,
-  startAmbient,
-  stopAmbient,
 } from "./audio/sfx";
 import { CAST_SEQ, useCastSequence } from "./lib/useCastSequence";
 
@@ -93,11 +91,6 @@ export default function DuelScreen({
     api.judgement.getSpell,
     pendingSpellId ? { spellId: pendingSpellId } : "skip",
   );
-
-  useEffect(() => {
-    startAmbient();
-    return () => stopAmbient();
-  }, []);
 
   useEffect(() => {
     if (phase === "fighting" || resultSoundRef.current) return;

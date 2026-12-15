@@ -14,6 +14,7 @@ import {
   saveDisplayName,
   takePendingRoom,
 } from "./lib/guest";
+import { unlockMusicFromGesture, useMusicTrack, type MusicTrack } from "./audio/music";
 import { unlockAudio } from "./audio/sfx";
 
 type PlayScreen =
@@ -193,14 +194,28 @@ export default function App() {
   }, [screen]);
 
   useEffect(() => {
-    const unlock = () => unlockAudio();
-    window.addEventListener("pointerdown", unlock, { once: true });
-    window.addEventListener("keydown", unlock, { once: true });
+    const events = ["pointerup", "touchend", "click", "keydown"] as const;
+    const unlock = () => {
+      unlockAudio();
+      if (unlockMusicFromGesture()) {
+        for (const ev of events) window.removeEventListener(ev, unlock);
+      }
+    };
+    for (const ev of events) {
+      window.addEventListener(ev, unlock, { passive: true });
+    }
     return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
+      for (const ev of events) window.removeEventListener(ev, unlock);
     };
   }, []);
+
+  const musicTrack: MusicTrack =
+    screen.kind === "practice" ||
+    screen.kind === "ai" ||
+    screen.kind === "room"
+      ? "match"
+      : "lobby";
+  useMusicTrack(musicTrack);
 
   const playScreens =
     screen.kind === "room" ||

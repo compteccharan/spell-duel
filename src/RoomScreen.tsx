@@ -46,7 +46,7 @@ export default function RoomScreen({
   const [copyNote, setCopyNote] = useState<string | null>(null);
 
   const presentation = useDuelPresentation(room ?? undefined, {
-    ambientWhileOpen: true,
+    waitForCastBaseline: true,
   });
 
   useEffect(() => {
