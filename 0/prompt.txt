@@ -1,0 +1,33 @@
+Read AGENTS.md first. Fix these open Entire Trail #20 findings on this branch (session 6 accounts). Check each against current code first (one is marked stale):
+
+[01M9WSH20W7V]
+Freshness: current
+Severity:  medium
+Confidence: 0.98
+Location: convex/players.ts:293-295
+
+A guest can join a room hosted by their account from another browser (`convex/rooms.ts:145-181`), then sign into that account and trigger the automatic merge (`src/App.tsx:31-35`). These assignments collapse both duel participants into the same player ID: `opponentId` and `hpField` route attacks to player1 (`convex/lib/duel.ts:25-36`), and finishing statistics process the account twice (`convex/lib/stats.ts:121-123`). Detect overlapping participants and reconcile or close the active duel before rewriting its seats.
+[01M9WSH20NES]
+Freshness: current
+Severity:  medium
+Confidence: 0.99
+Location: convex/lib/identity.ts:141-142
+
+Once `Wizard` and `Wizard #01` through `Wizard #99` are occupied, this fallback necessarily returns another occupied name. Subsequent allocations encounter duplicate rows in `taken()` and throw at `convex/lib/identity.ts:116`, preventing further account creation or renaming with that stem. Use an expanded, collision-checked suffix space instead of returning an unchecked candidate.
+[01M9WSEB8VB2]
+Freshness: current
+Severity:  low
+Confidence: 0.60
+Location: convex/lib/identity.ts:72-81
+
+Some leftover code remains. `requireActor` is exported from `lib/identity.ts` but nothing calls it. `mergedGuestIds` is still written alongside the new `guestMerges` table, so merge state lives in two places that can drift. Remove the unused helper and rely on the indexed claim table for idempotency.
+[01M9WSEB8381]
+Freshness: stale
+Severity:  low
+Confidence: 0.55
+Location: src/App.tsx:80-83
+
+For signed-in users, the lobby still uses `getDisplayName()` from localStorage (the device's guest name, e.g. "Ember Whisper #42"). `createRoom`/`joinRoom` send it with `explicit: true`, and `ensureActorPlayer` then renames the account to it. As a result, the first room a signed-in user creates silently replaces their WorkOS-seeded or chosen account name with the guest name, while AuthBar shows the account name. When authenticated, start the lobby field from `profile.displayName`, or stop passing the local guest name.
+
+Guidance: Medium (self-duel after merge): in mergeGuest, if the guest and the account are both participants of the same room/duel, do not collapse seats: close any active duel between them as ended with endReason "merged" (no stats applied, statsAppliedAt set so it's never counted), close or vacate the guest's seat in that room, and skip rewriting those seats; add a check-accounts assertion. Medium (name space): make allocateUniqueName collision-checked in an expanded suffix space (e.g. #01-#99 then random 3-4 digit suffixes with a bounded number of attempts, then a guaranteed-unique fallback like a short id fragment), never return an unchecked candidate, and make taken() tolerate duplicate legacy rows (use .first() instead of .unique()). Low: remove unused requireActor; rely on guestMerges for idempotency (stop writing/reading mergedGuestIds, keep the schema field optional for existing rows). Low (if still applicable): when signed in, the lobby name field starts from the account displayName (profile), and sending it unchanged must not rename the account; only an explicit edit renames.
+Then run npx convex dev --once, npm run build, and all check scripts (check-lib, check-judge, check-timer, check-room-flow, check-accounts, check-room-code); CONVEX_URL is in the environment; never read .env files. Report outputs and per-finding changes. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
