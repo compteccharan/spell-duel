@@ -46,7 +46,5 @@ export default defineSchema({
     player: v.string(),
     damage: v.number(),
     createdAt: v.number(),
-  })
-    .index("by_player", ["player"])
-    .index("by_createdAt", ["createdAt"]),
+  }).index("by_player", ["player"]),
 });

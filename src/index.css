@@ -257,6 +257,14 @@ body {
   animation: fade-in 0.35s ease;
 }
 
+.cast-error {
+  margin: -1rem 0 0;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  color: #c45c5c;
+  animation: fade-in 0.35s ease;
+}
+
 .spell-input {
   flex: 1;
   min-width: 0;

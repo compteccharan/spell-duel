@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
+import { getGuestId, newMatchId, playerKey } from "./lib/guest";
 
 type FloatNum = { id: number; value: number; side: "you" | "dummy" };
 type Phase = "fighting" | "won" | "lost";
 
 const START_HP = 100;
+const CAST_FIZZLE = "The spell fizzled - try again";
 
 function HpBar({ label, hp, side }: { label: string; hp: number; side: "you" | "dummy" }) {
   const pct = Math.max(0, Math.min(100, hp));
@@ -23,6 +25,8 @@ function HpBar({ label, hp, side }: { label: string; hp: number; side: "you" | "
 
 export default function DuelScreen() {
   const castSpell = useMutation(api.spells.castSpell);
+  const [guestId] = useState(() => getGuestId());
+  const [matchId, setMatchId] = useState(() => newMatchId());
   const [youHp, setYouHp] = useState(START_HP);
   const [dummyHp, setDummyHp] = useState(START_HP);
   const [spell, setSpell] = useState("");
@@ -31,6 +35,7 @@ export default function DuelScreen() {
   const [casting, setCasting] = useState(false);
   const [floats, setFloats] = useState<FloatNum[]>([]);
   const [echoHint, setEchoHint] = useState(false);
+  const [castError, setCastError] = useState<string | null>(null);
 
   function pushFloat(value: number, side: "you" | "dummy") {
     const id = Date.now() + Math.random();
@@ -41,6 +46,7 @@ export default function DuelScreen() {
   }
 
   function rematch() {
+    setMatchId(newMatchId());
     setYouHp(START_HP);
     setDummyHp(START_HP);
     setSpell("");
@@ -49,6 +55,7 @@ export default function DuelScreen() {
     setCasting(false);
     setBusy(false);
     setEchoHint(false);
+    setCastError(null);
   }
 
   async function onCast(e?: FormEvent) {
@@ -60,10 +67,14 @@ export default function DuelScreen() {
     setBusy(true);
     setCasting(true);
     setEchoHint(false);
+    setCastError(null);
     window.setTimeout(() => setCasting(false), 450);
 
     try {
-      const { damage, repeated } = await castSpell({ text, player: "you" });
+      const { damage, repeated } = await castSpell({
+        text,
+        player: playerKey(guestId, matchId),
+      });
       setEchoHint(repeated);
       const nextDummy = Math.max(0, dummyHp - damage);
       setDummyHp(nextDummy);
@@ -82,6 +93,8 @@ export default function DuelScreen() {
 
       if (nextYou <= 0) setPhase("lost");
       setSpell("");
+    } catch {
+      setCastError(CAST_FIZZLE);
     } finally {
       setBusy(false);
     }
@@ -150,6 +163,11 @@ export default function DuelScreen() {
       {echoHint ? (
         <p className="echo-hint" role="status">
           Echo! weaker
+        </p>
+      ) : null}
+      {castError ? (
+        <p className="cast-error" role="alert">
+          {castError}
         </p>
       ) : null}
     </div>

@@ -8,6 +8,7 @@
  *   baseDamage("fire fire fire fire")     → { damage: 5, repeated: false }  // word-repeat penalty
  *   baseDamage("arcane shadow lightning fire ice") → { damage: 30, repeated: false } // max clamp
  *   baseDamage("fire", ["fire"])          → { damage: 5, repeated: true }   // cross-cast echo
+ *   baseDamage("fire!", ["fire"])         → { damage: 5, repeated: true }   // punctuation ignored
  */
 
 const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
@@ -28,7 +29,7 @@ const COMBO_BONUS = 4;
 const LENGTH_CAP_CHARS = 40;
 const LENGTH_DAMAGE_PER_CHAR = 0.15;
 const REPEAT_PENALTY = 2;
-/** Flat penalty when normalized spell text matches a recent cast. */
+/** Flat penalty when echo key matches a recent cast. */
 const CROSS_CAST_PENALTY = 10;
 const MIN_DAMAGE = 5;
 const MAX_DAMAGE = 30;
@@ -39,6 +40,11 @@ function tokenize(spell: string): string[] {
     .replace(/[^a-z\s]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
+}
+
+/** Echo key from the same tokens the scorer uses ("fire!" ≡ "fire"). */
+function echoKey(spell: string): string {
+  return tokenize(spell).join(" ");
 }
 
 function matchedElements(words: string[]): Set<string> {
@@ -63,11 +69,6 @@ function repeatPenalty(words: string[]): number {
   return extras * REPEAT_PENALTY;
 }
 
-/** Lowercase, trim, collapse internal whitespace for cross-cast matching. */
-export function normalizeSpellText(spell: string): string {
-  return spell.toLowerCase().trim().replace(/\s+/g, " ");
-}
-
 /**
  * Pure, sync damage for a typed spell. Clamped to 5–30.
  * Pass recentSpells (same player) to apply a cross-cast echo penalty.
@@ -89,10 +90,8 @@ export function baseDamage(
   const lengthDamage = lengthChars * LENGTH_DAMAGE_PER_CHAR;
   const wordPenalty = repeatPenalty(words);
 
-  const normalized = normalizeSpellText(spell);
-  const repeated = recentSpells.some(
-    (prior) => normalizeSpellText(prior) === normalized,
-  );
+  const key = echoKey(spell);
+  const repeated = recentSpells.some((prior) => echoKey(prior) === key);
   const crossCastPenalty = repeated ? CROSS_CAST_PENALTY : 0;
 
   const raw = elementDamage + combo + lengthDamage - wordPenalty - crossCastPenalty;
