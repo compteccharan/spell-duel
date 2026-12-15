@@ -3,16 +3,41 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { getGuestId } from "./lib/guest";
 import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
+import {
+  impactFxForElement,
+  resolveCastElement,
+  type ImpactKind,
+  type SpellElementId,
+} from "./lib/elements";
 import HpBar from "./components/HpBar";
 import TurnTimer from "./components/TurnTimer";
 import StatsPanel from "./components/StatsPanel";
+import ArenaScene from "./components/ArenaScene";
+import RuneCircle from "./components/RuneCircle";
+import ImpactFx from "./components/ImpactFx";
+import AnnouncerReveal from "./components/AnnouncerReveal";
+import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
   TierFrame,
-  playSound,
   type SpellElement,
   type SpellTier,
+  type SpriteState,
 } from "./assets-slots";
+import {
+  playCast,
+  playDefeat,
+  playFizzle,
+  playUiClick,
+  playVictory,
+  startAmbient,
+  stopAmbient,
+} from "./audio/sfx";
+import {
+  CAST_SEQ,
+  isEpicPlus,
+  useCastSequence,
+} from "./lib/useCastSequence";
 
 type Props = {
   code: string;
@@ -24,10 +49,6 @@ function roomLink(code: string): string {
   const url = new URL(window.location.href);
   url.searchParams.set("room", code);
   return url.toString();
-}
-
-function epicPlus(tier: string | null | undefined): boolean {
-  return tier === "epic" || tier === "legendary" || tier === "mythic";
 }
 
 export default function RoomScreen({ code, displayName, onLeave }: Props) {
@@ -47,11 +68,20 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [floats, setFloats] = useState<FloatNum[]>([]);
   const [lastSeenCastAt, setLastSeenCastAt] = useState<number | null>(null);
-  const [fxElement, setFxElement] = useState<string | null>(null);
+  const [fxElement, setFxElement] = useState<SpellElementId | null>(null);
   const [shake, setShake] = useState(false);
+  const [flash, setFlash] = useState(false);
+  const [youState, setYouState] = useState<SpriteState>("idle");
+  const [foeState, setFoeState] = useState<SpriteState>("idle");
+  const [impactKind, setImpactKind] = useState<ImpactKind | null>(null);
+  const [impactKey, setImpactKey] = useState(0);
+  const [revealKey, setRevealKey] = useState(0);
   const castBaselineReady = useRef(false);
+  const resultSoundRef = useRef(false);
+  const ambientOn = useRef(false);
+  const lastDuelIdRef = useRef<string | null>(null);
+  const { schedule, bumpEpoch, runCastSequence } = useCastSequence();
 
-  // Join only when not already seated (Lobby may have joined; URL deep-links still join).
   useEffect(() => {
     if (room === undefined) return;
     if (room === null) {
@@ -82,6 +112,55 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     };
   }, [room, code, guestId, displayName, joinRoom]);
 
+  // Ambient while in an open room arena (waiting or fighting).
+  // Key on a boolean so Convex snapshot updates do not restart ambient.
+  const roomOpen = Boolean(room && room.status !== "closed");
+  useEffect(() => {
+    if (!roomOpen) {
+      if (ambientOn.current) {
+        stopAmbient();
+        ambientOn.current = false;
+      }
+      return;
+    }
+    if (!ambientOn.current) {
+      startAmbient();
+      ambientOn.current = true;
+    }
+    return () => {
+      if (ambientOn.current) {
+        stopAmbient();
+        ambientOn.current = false;
+      }
+    };
+  }, [roomOpen]);
+
+  // Rematch / new duel: reset presentation on every client when duel id changes
+  // (clicking rematch alone only resets the initiator; observers must too).
+  const duelId = room?.duel?.duelId ?? null;
+  useEffect(() => {
+    if (!duelId) return;
+    if (lastDuelIdRef.current === null) {
+      lastDuelIdRef.current = duelId;
+      return;
+    }
+    if (lastDuelIdRef.current !== duelId) {
+      lastDuelIdRef.current = duelId;
+      bumpEpoch();
+      castBaselineReady.current = false;
+      resultSoundRef.current = false;
+      setLastSeenCastAt(null);
+      setFloats([]);
+      setYouState("idle");
+      setFoeState("idle");
+      setCasting(false);
+      setFxElement(null);
+      setImpactKind(null);
+      setShake(false);
+      setFlash(false);
+    }
+  }, [duelId, bumpEpoch]);
+
   // Damage floats + FX: baseline from first snapshot so reload does not replay old casts.
   useEffect(() => {
     if (!room || room.status === "closed") return;
@@ -95,38 +174,79 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     const cast = room.lastCast;
     if (!cast || cast.createdAt === lastSeenCastAt) return;
     setLastSeenCastAt(cast.createdAt);
+    setRevealKey((k) => k + 1);
 
     const myId = room.yourPlayerId;
     if (!myId) return;
 
     if (cast.status === "fizzled") {
-      playSound("fizzle");
+      playFizzle();
       return;
     }
 
-    const side: "you" | "dummy" =
-      cast.casterPlayerId === myId ? "dummy" : "you";
+    const iAmCaster = cast.casterPlayerId === myId;
+    const side: "you" | "dummy" = iAmCaster ? "dummy" : "you";
     const id = Date.now() + Math.random();
     setFloats((prev) => [...prev, { id, value: cast.damage, side }]);
-    window.setTimeout(() => {
-      setFloats((prev) => prev.filter((f) => f.id !== id));
-    }, 900);
 
-    const el = cast.elements?.[0] ?? null;
+    const el = resolveCastElement(cast.elements, cast.text);
+    const tier = (cast.tier as SpellTier | null) ?? "common";
     setFxElement(el);
     setCasting(true);
-    playSound(epicPlus(cast.tier) ? "epic" : "cast");
-    if (epicPlus(cast.tier)) {
-      setShake(true);
-      window.setTimeout(() => setShake(false), 500);
-    }
-    window.setTimeout(() => {
-      setCasting(false);
-      setFxElement(null);
-    }, 700);
-  }, [room, lastSeenCastAt]);
+
+    if (iAmCaster) setYouState("cast");
+    else setFoeState("cast");
+
+    // Own cast already played playCast on submit; opponent casts need it here.
+    if (!iAmCaster) playCast(el);
+
+    const fx = impactFxForElement(el, tier);
+    const epoch = runCastSequence({
+      tier,
+      damage: cast.damage,
+      onEpicPulse: () => {
+        setShake(true);
+        setFlash(true);
+      },
+      onEpicPulseEnd: () => {
+        setShake(false);
+        setFlash(false);
+      },
+      onImpact: () => {
+        if (iAmCaster) setFoeState("hit");
+        else setYouState("hit");
+        setImpactKind(fx);
+        setImpactKey((k) => k + 1);
+      },
+      onCleanup: () => {
+        setCasting(false);
+        setFxElement(null);
+      },
+    });
+
+    schedule(
+      CAST_SEQ.cleanupMs,
+      () => setFloats((prev) => prev.filter((f) => f.id !== id)),
+      epoch,
+    );
+  }, [room, lastSeenCastAt, runCastSequence, schedule]);
+
+  // Victory / defeat once when duel finishes (not on page load of a finished room).
+  useEffect(() => {
+    if (!room?.duel || room.duel.status !== "finished") return;
+    if (!castBaselineReady.current) return;
+    if (resultSoundRef.current) return;
+    const me = room.yourPlayerId;
+    if (!me) return;
+    resultSoundRef.current = true;
+    if (room.duel.winnerId === me) playVictory();
+    else playDefeat();
+    if (room.duel.winnerId === me) setFoeState("ko");
+    else setYouState("ko");
+  }, [room]);
 
   async function onCopyLink() {
+    playUiClick();
     try {
       await navigator.clipboard.writeText(roomLink(code));
       setCopyNote("Link copied");
@@ -142,6 +262,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     if (busy || !spell.trim()) return;
     setBusy(true);
     setCastError(null);
+    playCast(resolveCastElement(null, spell));
     try {
       await castInRoom({
         roomCode: code,
@@ -150,6 +271,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
       });
       setSpell("");
     } catch (err) {
+      playFizzle();
       setCastError(errorMessage(err, CAST_FIZZLE));
     } finally {
       setBusy(false);
@@ -157,12 +279,22 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   }
 
   async function onRematch() {
+    playUiClick();
+    bumpEpoch();
     setBusy(true);
     setCastError(null);
     setSpell("");
     castBaselineReady.current = false;
     setLastSeenCastAt(null);
     setFloats([]);
+    resultSoundRef.current = false;
+    setYouState("idle");
+    setFoeState("idle");
+    setCasting(false);
+    setFxElement(null);
+    setImpactKind(null);
+    setShake(false);
+    setFlash(false);
     try {
       await rematch({ roomCode: code, guestId });
     } catch (err) {
@@ -173,6 +305,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   }
 
   async function onBack() {
+    playUiClick();
     try {
       await leaveRoom({ roomCode: code, guestId });
     } catch {
@@ -184,6 +317,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   if (joinError) {
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
           <h1 className="result-title">Room error</h1>
@@ -199,6 +333,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   if (room === undefined || !joined) {
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <p className="tagline">Entering room {code}…</p>
       </div>
     );
@@ -207,6 +342,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   if (room === null) {
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
           <h1 className="result-title">Room not found</h1>
@@ -224,11 +360,11 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   const finished = duel?.status === "finished";
   const iWon = Boolean(finished && me != null && duel?.winnerId === me);
 
-  // Closed rooms: abandoned, victory/forfeit, who closed, then generic close.
   if (room.status === "closed") {
     if (duel?.endReason === "abandoned") {
       return (
         <div className="duel-shell">
+          <MuteToggle />
           <div className="result-panel">
             <p className="brand">Spell Duel</p>
             <h1 className="result-title">Duel abandoned</h1>
@@ -247,6 +383,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
       const forfeited = duel?.endReason === "forfeit";
       return (
         <div className="duel-shell">
+          <MuteToggle />
           <div className="result-panel">
             <p className="brand">Spell Duel</p>
             <h1 className="result-title">Victory</h1>
@@ -266,6 +403,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     if (me != null && room.closedByPlayerId === me) {
       return (
         <div className="duel-shell">
+          <MuteToggle />
           <div className="result-panel">
             <p className="brand">Spell Duel</p>
             <h1 className="result-title">You left the room</h1>
@@ -280,6 +418,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
 
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
           <h1 className="result-title">Room closed</h1>
@@ -297,6 +436,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   if (waiting) {
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <header className="duel-header">
           <p className="brand">Spell Duel</p>
           <p className="tagline">Waiting for a challenger…</p>
@@ -334,6 +474,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   if (finished) {
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
           <h1 className="result-title">{iWon ? "Victory" : "Defeat"}</h1>
@@ -376,8 +517,12 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   const myStats = iAmHost ? room.stats?.player1 : room.stats?.player2;
   const foeStats = iAmHost ? room.stats?.player2 : room.stats?.player1;
   const castElements = (room.lastCast?.elements ?? []) as SpellElement[];
+  const castElement = room.lastCast
+    ? resolveCastElement(room.lastCast.elements, room.lastCast.text)
+    : null;
   const shellClass = [
     "duel-shell",
+    "has-arena",
     casting ? "is-casting" : "",
     fxElement ? `cast-fx-${fxElement}` : "",
     shake ? "is-shaking" : "",
@@ -386,8 +531,19 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     .filter(Boolean)
     .join(" ");
 
+  const lastTier = room.lastCast?.tier as SpellTier | undefined;
+  const youRune =
+    lastTier && isEpicPlus(lastTier) && room.lastCast?.casterPlayerId === me
+      ? "gold"
+      : "violet";
+  const foeRune =
+    lastTier && isEpicPlus(lastTier) && room.lastCast?.casterPlayerId !== me
+      ? "gold"
+      : "ember";
+
   return (
     <div className={shellClass}>
+      <MuteToggle />
       <div className="cast-particles" aria-hidden />
       <header className="duel-header">
         <p className="brand">Spell Duel</p>
@@ -424,33 +580,61 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
           />
         ) : null}
 
-        <div className="arena">
-          <HpBar
-            label={iAmHost ? hostName : foeName}
-            hp={myHp}
-            side="you"
-            testId="hp-me"
-            maxHp={room.startHp}
+        <ArenaScene flash={flash} shake={shake}>
+          <RuneCircle
+            variant={youRune}
+            charging={casting && room.lastCast?.casterPlayerId === me}
+            className="arena-rune arena-rune--you"
           />
-          <div className="vs">vs</div>
-          <HpBar
-            label={iAmHost ? foeName : hostName}
-            hp={foeHp}
-            side="dummy"
-            testId="hp-opponent"
-            maxHp={room.startHp}
+          <RuneCircle
+            variant={foeRune}
+            charging={casting && room.lastCast?.casterPlayerId !== me}
+            className="arena-rune arena-rune--foe"
           />
-
-          {floats.map((f) => (
-            <span
-              key={f.id}
-              className={`dmg-float dmg-float-${f.side}`}
-              aria-hidden
-            >
-              −{f.value}
-            </span>
-          ))}
-        </div>
+          <div className="arena arena-on-scene">
+            <HpBar
+              label={iAmHost ? hostName : foeName}
+              hp={myHp}
+              side="you"
+              testId="hp-me"
+              maxHp={room.startHp}
+              spriteKind="player"
+              spriteState={youState}
+              onCastEnd={() => setYouState("idle")}
+              onHitEnd={() => setYouState(myHp <= 0 ? "ko" : "idle")}
+            />
+            <div className="vs">vs</div>
+            <HpBar
+              label={iAmHost ? foeName : hostName}
+              hp={foeHp}
+              side="dummy"
+              testId="hp-opponent"
+              maxHp={room.startHp}
+              spriteKind="rival"
+              spriteState={foeState}
+              onCastEnd={() => setFoeState("idle")}
+              onHitEnd={() => setFoeState(foeHp <= 0 ? "ko" : "idle")}
+            />
+            <ImpactFx
+              kind={impactKind}
+              playKey={impactKey}
+              className={
+                room.lastCast?.casterPlayerId === me
+                  ? "arena-impact arena-impact--foe"
+                  : "arena-impact arena-impact--you"
+              }
+            />
+            {floats.map((f) => (
+              <span
+                key={f.id}
+                className={`dmg-float dmg-float-${f.side} sd-dmg`}
+                aria-hidden
+              >
+                −{f.value}
+              </span>
+            ))}
+          </div>
+        </ArenaScene>
 
         {foeStats ? (
           <StatsPanel
@@ -465,23 +649,38 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         <div className="last-cast-block" data-testid="last-cast">
           <div className="last-cast-meta">
             {room.lastCast.tier ? (
-              <TierFrame tier={room.lastCast.tier as SpellTier} />
+              <TierFrame tier={room.lastCast.tier as SpellTier} small />
             ) : null}
-            {castElements.map((el) => (
-              <ElementSigil key={el} element={el} />
+            {(castElements.length
+              ? castElements
+              : castElement
+                ? [castElement]
+                : []
+            ).map((el) => (
+              <ElementSigil key={el} element={el} medal />
             ))}
           </div>
           <p className="last-cast" role="status">
+            {castElement ? (
+              <ElementSigil
+                element={castElement}
+                medal
+                className="inline-sigil"
+              />
+            ) : null}
             {room.lastCast.status === "fizzled"
               ? room.lastCast.narration
               : `${room.lastCast.casterName} cast “${room.lastCast.text}” for ${room.lastCast.damage}${
                   room.lastCast.repeated ? " · Echo! weaker" : ""
                 }`}
           </p>
-          {room.lastCast.narration && room.lastCast.status !== "fizzled" ? (
-            <p className="cast-narration" data-testid="narration">
-              {room.lastCast.narration}
-            </p>
+          {room.lastCast.status !== "fizzled" ? (
+            <AnnouncerReveal
+              tier={room.lastCast.tier as SpellTier | null}
+              narration={room.lastCast.narration}
+              element={castElement}
+              revealKey={revealKey}
+            />
           ) : null}
         </div>
       ) : (

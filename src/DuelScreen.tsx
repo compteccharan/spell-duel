@@ -4,14 +4,36 @@ import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { getGuestId, newMatchId, playerKey } from "./lib/guest";
 import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
+import {
+  impactFxForElement,
+  resolveCastElement,
+  type ImpactKind,
+  type SpellElementId,
+} from "./lib/elements";
 import HpBar, { START_HP } from "./components/HpBar";
+import ArenaScene from "./components/ArenaScene";
+import RuneCircle from "./components/RuneCircle";
+import ImpactFx from "./components/ImpactFx";
+import AnnouncerReveal from "./components/AnnouncerReveal";
+import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
   TierFrame,
-  playSound,
   type SpellElement,
   type SpellTier,
+  type SpriteState,
 } from "./assets-slots";
+import {
+  playCast,
+  playDefeat,
+  playFizzle,
+  playImpact,
+  playUiClick,
+  playVictory,
+  startAmbient,
+  stopAmbient,
+} from "./audio/sfx";
+import { CAST_SEQ, useCastSequence } from "./lib/useCastSequence";
 
 type Phase = "fighting" | "won" | "lost";
 
@@ -44,14 +66,22 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
   const [echoHint, setEchoHint] = useState(false);
   const [castError, setCastError] = useState<string | null>(null);
   const [lastCast, setLastCast] = useState<LastPracticeCast | null>(null);
-  const [fxElement, setFxElement] = useState<string | null>(null);
+  const [fxElement, setFxElement] = useState<SpellElementId | null>(null);
   const [shake, setShake] = useState(false);
+  const [flash, setFlash] = useState(false);
+  const [youState, setYouState] = useState<SpriteState>("idle");
+  const [dummyState, setDummyState] = useState<SpriteState>("idle");
+  const [impactKind, setImpactKind] = useState<ImpactKind | null>(null);
+  const [impactKey, setImpactKey] = useState(0);
+  const [revealKey, setRevealKey] = useState(0);
   const [pendingSpellId, setPendingSpellId] = useState<Id<"spells"> | null>(
     null,
   );
   const appliedRef = useRef<Id<"spells"> | null>(null);
   const youHpRef = useRef(youHp);
   const dummyHpRef = useRef(dummyHp);
+  const resultSoundRef = useRef(false);
+  const { schedule, bumpEpoch, runCastSequence } = useCastSequence();
   youHpRef.current = youHp;
   dummyHpRef.current = dummyHp;
 
@@ -60,15 +90,31 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     pendingSpellId ? { spellId: pendingSpellId } : "skip",
   );
 
-  function pushFloat(value: number, side: "you" | "dummy") {
+  useEffect(() => {
+    startAmbient();
+    return () => stopAmbient();
+  }, []);
+
+  useEffect(() => {
+    if (phase === "fighting" || resultSoundRef.current) return;
+    resultSoundRef.current = true;
+    if (phase === "won") playVictory();
+    else playDefeat();
+  }, [phase]);
+
+  function pushFloat(value: number, side: "you" | "dummy", epoch: number) {
     const id = Date.now() + Math.random();
     setFloats((prev) => [...prev, { id, value, side }]);
-    window.setTimeout(() => {
-      setFloats((prev) => prev.filter((f) => f.id !== id));
-    }, 900);
+    schedule(
+      CAST_SEQ.cleanupMs,
+      () => setFloats((prev) => prev.filter((f) => f.id !== id)),
+      epoch,
+    );
   }
 
   function rematch() {
+    playUiClick();
+    bumpEpoch();
     setMatchId(newMatchId());
     setYouHp(START_HP);
     setDummyHp(START_HP);
@@ -85,6 +131,11 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     setLastCast(null);
     setPendingSpellId(null);
     appliedRef.current = null;
+    resultSoundRef.current = false;
+    setYouState("idle");
+    setDummyState("idle");
+    setImpactKind(null);
+    setImpactKey(0);
   }
 
   useEffect(() => {
@@ -103,48 +154,74 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     };
 
     setJudging(false);
-    setBusy(false);
+    // Keep busy/input locked until retaliation (or KO) completes.
     setPendingSpellId(null);
     setLastCast(judged);
     setSpell("");
+    setRevealKey((k) => k + 1);
 
-    const el = judged.elements[0] ?? null;
+    const el = resolveCastElement(judged.elements, judged.text);
     setFxElement(el);
     setCasting(true);
-    const big =
-      judged.tier === "epic" ||
-      judged.tier === "legendary" ||
-      judged.tier === "mythic";
-    playSound(big ? "epic" : "cast");
-    if (big) {
-      setShake(true);
-      window.setTimeout(() => setShake(false), 500);
-    }
-    window.setTimeout(() => {
-      setCasting(false);
-      setFxElement(null);
-    }, 700);
+    setYouState("cast");
 
-    // Pure outcome compute outside setters (StrictMode double-invokes updaters).
+    const tier = judged.tier ?? "common";
+    const fx = impactFxForElement(el, tier);
+
+    // Cast SFX already played on submit; reveal + impact follow the announcer.
+    const epoch = runCastSequence({
+      tier,
+      damage: judged.damage,
+      onEpicPulse: () => {
+        setShake(true);
+        setFlash(true);
+      },
+      onEpicPulseEnd: () => {
+        setShake(false);
+        setFlash(false);
+      },
+      onImpact: () => {
+        setDummyState("hit");
+        setImpactKind(fx);
+        setImpactKey((k) => k + 1);
+      },
+      onCleanup: () => {
+        setCasting(false);
+        setFxElement(null);
+      },
+    });
+
     const nextDummy = Math.max(0, dummyHpRef.current - judged.damage);
-    pushFloat(judged.damage, "dummy");
+    pushFloat(judged.damage, "dummy", epoch);
     setDummyHp(nextDummy);
     dummyHpRef.current = nextDummy;
 
     if (nextDummy <= 0) {
+      setDummyState("ko");
       setPhase("won");
-      playSound("ko");
+      setBusy(false);
       return;
     }
 
-    const retaliate = 5 + Math.floor(Math.random() * 11);
-    const nextYou = Math.max(0, youHpRef.current - retaliate);
-    pushFloat(retaliate, "you");
-    playSound("hit");
-    setYouHp(nextYou);
-    youHpRef.current = nextYou;
-    if (nextYou <= 0) setPhase("lost");
-  }, [pendingSpell, pendingSpellId]);
+    schedule(
+      750,
+      () => {
+        const retaliate = 5 + Math.floor(Math.random() * 11);
+        const nextYou = Math.max(0, youHpRef.current - retaliate);
+        pushFloat(retaliate, "you", epoch);
+        setYouState("hit");
+        playImpact("common");
+        setYouHp(nextYou);
+        youHpRef.current = nextYou;
+        if (nextYou <= 0) {
+          setYouState("ko");
+          setPhase("lost");
+        }
+        setBusy(false);
+      },
+      epoch,
+    );
+  }, [pendingSpell, pendingSpellId, runCastSequence, schedule]);
 
   async function onCast(e?: FormEvent) {
     e?.preventDefault();
@@ -156,6 +233,7 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     setJudging(true);
     setEchoHint(false);
     setCastError(null);
+    playCast(resolveCastElement(null, text));
 
     try {
       const { spellId, repeated } = await castSpell({
@@ -166,8 +244,8 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
       });
       setEchoHint(repeated);
       setPendingSpellId(spellId);
-      // Keep busy/judging until getSpell reports applied — never release early.
     } catch (error) {
+      playFizzle();
       setCastError(errorMessage(error, CAST_FIZZLE));
       setJudging(false);
       setBusy(false);
@@ -177,9 +255,12 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
   if (phase !== "fighting") {
     return (
       <div className="duel-shell">
+        <MuteToggle />
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
-          <h1 className="result-title">{phase === "won" ? "Victory" : "Defeat"}</h1>
+          <h1 className="result-title">
+            {phase === "won" ? "Victory" : "Defeat"}
+          </h1>
           <p className="result-sub">
             {phase === "won"
               ? "The Dummy falls. Your spellcraft holds."
@@ -190,7 +271,14 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
               Rematch
             </button>
             {onBack ? (
-              <button type="button" className="ghost-btn" onClick={onBack}>
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => {
+                  playUiClick();
+                  onBack();
+                }}
+              >
                 Lobby
               </button>
             ) : null}
@@ -202,6 +290,7 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
 
   const shellClass = [
     "duel-shell",
+    "has-arena",
     casting ? "is-casting" : "",
     fxElement ? `cast-fx-${fxElement}` : "",
     shake ? "is-shaking" : "",
@@ -211,9 +300,20 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     .join(" ");
 
   const inputLocked = busy || judging || pendingSpellId != null;
+  const runeVariant =
+    lastCast?.tier &&
+    (lastCast.tier === "epic" ||
+      lastCast.tier === "legendary" ||
+      lastCast.tier === "mythic")
+      ? "gold"
+      : "violet";
+  const castElement = lastCast
+    ? resolveCastElement(lastCast.elements, lastCast.text)
+    : null;
 
   return (
     <div className={shellClass}>
+      <MuteToggle />
       <div className="cast-particles" aria-hidden />
       <header className="duel-header">
         <p className="brand">Spell Duel</p>
@@ -224,47 +324,102 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
             : "Type a spell. Cast. Survive."}
         </p>
         {onBack ? (
-          <button type="button" className="ghost-btn header-back" onClick={onBack}>
+          <button
+            type="button"
+            className="ghost-btn header-back"
+            onClick={() => {
+              playUiClick();
+              onBack();
+            }}
+          >
             Lobby
           </button>
         ) : null}
       </header>
 
-      <div className="arena">
-        <HpBar label="You" hp={youHp} side="you" testId="hp-me" />
-        <div className="vs">vs</div>
-        <HpBar label="Dummy" hp={dummyHp} side="dummy" testId="hp-opponent" />
-
-        {floats.map((f) => (
-          <span
-            key={f.id}
-            className={`dmg-float dmg-float-${f.side}`}
-            aria-hidden
-          >
-            −{f.value}
-          </span>
-        ))}
-      </div>
+      <ArenaScene flash={flash} shake={shake}>
+        <RuneCircle
+          variant={runeVariant}
+          charging={casting || judging}
+          className="arena-rune arena-rune--you"
+        />
+        <RuneCircle
+          variant="ember"
+          charging={false}
+          className="arena-rune arena-rune--foe"
+        />
+        <div className="arena arena-on-scene">
+          <HpBar
+            label="You"
+            hp={youHp}
+            side="you"
+            testId="hp-me"
+            spriteKind="player"
+            spriteState={youState}
+            onCastEnd={() => setYouState("idle")}
+            onHitEnd={() =>
+              setYouState(youHpRef.current <= 0 ? "ko" : "idle")
+            }
+          />
+          <div className="vs">vs</div>
+          <HpBar
+            label="Dummy"
+            hp={dummyHp}
+            side="dummy"
+            testId="hp-opponent"
+            spriteKind="dummy"
+            spriteState={dummyState}
+            onHitEnd={() =>
+              setDummyState(dummyHpRef.current <= 0 ? "ko" : "idle")
+            }
+          />
+          <ImpactFx
+            kind={impactKind}
+            playKey={impactKey}
+            className="arena-impact arena-impact--foe"
+          />
+          {floats.map((f) => (
+            <span
+              key={f.id}
+              className={`dmg-float dmg-float-${f.side} sd-dmg`}
+              aria-hidden
+            >
+              −{f.value}
+            </span>
+          ))}
+        </div>
+      </ArenaScene>
 
       {lastCast ? (
         <div className="last-cast-block" data-testid="last-cast">
           <div className="last-cast-meta">
-            {lastCast.tier ? (
-              <TierFrame tier={lastCast.tier} />
-            ) : null}
-            {(lastCast.elements as SpellElement[]).map((el) => (
-              <ElementSigil key={el} element={el} />
+            {lastCast.tier ? <TierFrame tier={lastCast.tier} small /> : null}
+            {(lastCast.elements.length
+              ? lastCast.elements
+              : castElement
+                ? [castElement]
+                : []
+            ).map((el) => (
+              <ElementSigil
+                key={el}
+                element={el as SpellElement}
+                medal
+              />
             ))}
           </div>
           <p className="last-cast" role="status">
+            {castElement ? (
+              <ElementSigil element={castElement} medal className="inline-sigil" />
+            ) : null}
             You cast “{lastCast.text}” for {lastCast.damage}
             {lastCast.repeated ? " · Echo! weaker" : ""}
           </p>
-          {lastCast.narration ? (
-            <p className="cast-narration" data-testid="narration">
-              {lastCast.narration}
-            </p>
-          ) : null}
+          <AnnouncerReveal
+            tier={lastCast.tier}
+            narration={lastCast.narration}
+            element={castElement}
+            revealKey={revealKey}
+          />
         </div>
       ) : null}
 

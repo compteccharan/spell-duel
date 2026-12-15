@@ -1,4 +1,4 @@
-import type { Tier } from "../../convex/lib/tiers";
+import type { Tier } from "../../convex/lib/tierList";
 
 export type SpellTier = Tier;
 
@@ -12,12 +12,5 @@ export type SpellElement =
   | "water"
   | "earth"
   | "wind"
-  | "holy";
-
-export type SoundName =
-  | "cast"
-  | "hit"
-  | "fizzle"
-  | "epic"
-  | "timer"
-  | "ko";
+  | "holy"
+  | "light";

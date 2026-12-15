@@ -13,13 +13,17 @@
 - **Auth:** none
 - **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T09:01:08Z
+- **Last updated:** 2026-12-15T10:00:00Z
 
 ## Partner evidence
 
 - **Convex:** schema with players/rooms/duels/spells/judgements/rateLimits, health query, cast + live room mutations/queries, AI judge action + apply/fizzle/watchdog internals, scheduler for judge and turn timer (`convex/schema.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/lib/scoring.ts`, `convex/lib/duel.ts`)
 - **Mastra:** Spell Duel Judge Agent with structured JSON output and Gemini model routing (`convex/judge.ts`, `package.json`)
 - **Sentry:** browser tracing, session replay, and React 19 error handlers via Sentry.init (`src/main.tsx`, `package.json`)
+
+## Art and audio
+
+All arena art is hand-made by code (pixel/SVG scanlines and geometry in `art/gen_art.py`, served from `public/art/` with `art.css`). All sound is synthesized with the Web Audio API (`src/audio/sfx.ts`) and the matching offline renderer (`audio/gen_audio.py`). No AI image or audio models were used for these packs.
 
 ## Log
 
@@ -43,3 +47,6 @@ Lobby with Practice, Create Room, and Join by code (5-char codes, `?room=CODE` l
 
 ### 2026-12-15 - working tree
 Session 4 — AI spell judge + game feel. Mastra Agent on Gemini Flash-Lite judges each cast to `{tier, multiplier, narration}` with zod validation, injection caps, 8s Mastra→GenAI budget→local fallback, and a `judgements` cache keyed by normalized spell text. `castInRoom` / Practice `castSpell` insert pending casts, schedule `internal.judge.judgeCast`, then `applyJudgement` applies HP (start 180, max hit 60) with echo + epic+ anti-farm. Server 20s `turnDeadline` with fizzle mutation; UI shows tier badge, narration, timer, stats, CSS tier/element FX, and `src/assets-slots/` for later art/audio. Checks: `scripts/check-judge.mts`, extended `scripts/check-room-flow.mts`. Trail #18: abandon after 6 consecutive fizzles, deadline-reject casts, single echo penalty, practice `useQuery` + watchdog, internal preview + insert-only cache + guest/global LLM rate limits, shared `TIERS`/duel helpers, `casterName` field. Convex features: actions, internal functions, scheduled functions, schema, mutations, queries (`convex/judge.ts`, `convex/judgement.ts`, `convex/lib/tiers.ts`, `convex/lib/duel.ts`, `convex/rooms.ts`, `convex/spells.ts`, `convex/schema.ts`, `src/RoomScreen.tsx`, `src/DuelScreen.tsx`, `src/assets-slots/`).
+
+### 2026-12-15 - working tree
+Session 5 — art + audio pack wired into Practice and rooms. Parallax `public/art` arena scene, pixel wizard/dummy/rival sprites (idle/cast/hit/KO), rune circles, tier banner announcer + sigil medallions, element impact FX, HP frames, countdown ring timer, mute toggle, and live Web Audio via `src/audio/sfx.ts` (cast/reveal/impact/ticks/ambient/victory). Room narration uses the rival’s display name instead of “the Dummy”; TurnTimer clamps remaining after the judging pause. Generators: `art/gen_art.py`, `audio/gen_audio.py`. Convex features: internal query context for opponent name (`convex/judgement.ts`, `convex/lib/tiers.ts`, `convex/judge.ts`, `src/assets-slots/`, `src/DuelScreen.tsx`, `src/RoomScreen.tsx`, `src/components/`).

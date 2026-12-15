@@ -16,7 +16,8 @@
  *   baseDamage("fire!", ["fire"])         → { damage: 6, repeated: true }  // punctuation ignored
  */
 
-const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
+/** Keyword → element table (holy = light flavour on the server). */
+export const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
   fire: ["fire", "flame", "ember", "blaze", "inferno"],
   ice: ["ice", "frost", "freeze", "glacier", "chill"],
   lightning: ["lightning", "thunder", "spark", "bolt", "shock"],

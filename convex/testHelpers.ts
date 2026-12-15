@@ -2,7 +2,7 @@
  * Internal test-only helpers for timer / failure-path checks.
  * Never expose as public mutations.
  */
-import { internalMutation } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 
@@ -68,5 +68,42 @@ export const createStuckPendingCast = internalMutation({
     });
 
     return { ok: true as const, spellId };
+  },
+});
+
+/** Read a judgements cache row by normalized key (cache-leak checks). */
+export const getJudgementByKey = internalQuery({
+  args: { normalizedKey: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("judgements")
+      .withIndex("by_normalizedKey", (q) =>
+        q.eq("normalizedKey", args.normalizedKey),
+      )
+      .unique();
+    if (!row) return null;
+    return {
+      normalizedKey: row.normalizedKey,
+      tier: row.tier,
+      multiplier: row.multiplier,
+      narrationTemplate: row.narrationTemplate,
+      timesCast: row.timesCast,
+    };
+  },
+});
+
+/** Delete a judgements cache row so leak tests can use a fresh key. */
+export const deleteJudgementByKey = internalMutation({
+  args: { normalizedKey: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("judgements")
+      .withIndex("by_normalizedKey", (q) =>
+        q.eq("normalizedKey", args.normalizedKey),
+      )
+      .unique();
+    if (!row) return { ok: true as const, deleted: false as const };
+    await ctx.db.delete(row._id);
+    return { ok: true as const, deleted: true as const };
   },
 });

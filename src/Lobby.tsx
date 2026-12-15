@@ -3,6 +3,8 @@ import { useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { getGuestId } from "./lib/guest";
 import { errorMessage } from "./lib/ui";
+import MuteToggle from "./components/MuteToggle";
+import { playUiClick } from "./audio/sfx";
 
 type Props = {
   displayName: string;
@@ -25,6 +27,7 @@ export default function Lobby({
   const [error, setError] = useState<string | null>(null);
 
   async function onCreate() {
+    playUiClick();
     setBusy(true);
     setError(null);
     try {
@@ -41,6 +44,7 @@ export default function Lobby({
     e?.preventDefault();
     const code = joinCode.trim().toUpperCase();
     if (!code) return;
+    playUiClick();
     setBusy(true);
     setError(null);
     try {
@@ -60,6 +64,7 @@ export default function Lobby({
 
   return (
     <div className="duel-shell">
+      <MuteToggle />
       <header className="duel-header">
         <p className="brand">Spell Duel</p>
         <p className="tagline">Practice alone, or challenge a rival by code.</p>
@@ -82,7 +87,10 @@ export default function Lobby({
           type="button"
           className="cast-btn lobby-btn"
           disabled={busy}
-          onClick={onPractice}
+          onClick={() => {
+            playUiClick();
+            onPractice();
+          }}
         >
           Practice
         </button>
