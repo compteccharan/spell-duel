@@ -260,6 +260,18 @@
 /* 960x540 viewport. Each layer is 1120px wide so it can drift +-80px without showing edges.
    Parallax: set --mx (-1..1) on .sd-scene from a pointer handler; each layer multiplies it by its own depth. */
 .sd-scene { position: relative; width: 960px; height: 540px; overflow: hidden; background: var(--sd-night); --mx: 0; isolation: isolate; }
+/* Alias used by layout docs / Trail findings; same element as .sd-scene */
+.sd-stage { position: relative; overflow: hidden; }
+@media (max-width: 520px) {
+  /* Let index.css size .arena-scene; keep layers clipped without forcing 540px box */
+  .sd-scene.arena-scene {
+    height: auto;
+    max-height: none;
+  }
+  .sd-scene.arena-scene .sd-scene__layer {
+    height: 100%;
+  }
+}
 .sd-scene__layer { position: absolute; top: 0; left: -80px; width: 1120px; height: 540px; background-size: 100% 100%; background-repeat: no-repeat; pointer-events: none; }
 .sd-scene__layer--sky     { background-image: url("scene/layer_sky.svg");     translate: calc(var(--mx) * 2px) 0; }
 .sd-scene__layer--stars   { background-image: url("scene/layer_stars.svg");   translate: calc(var(--mx) * 3px) 0; }
