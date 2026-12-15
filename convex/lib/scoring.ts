@@ -1,0 +1,108 @@
+/**
+ * Instant spell damage — no AI, no network.
+ *
+ * Clamp order: score → max 30 → subtract echo penalty → min 5.
+ *
+ * Examples (optional recentSpells = prior casts by the same player):
+ *   baseDamage("fire")                    → { damage: 6, repeated: false }
+ *   baseDamage("fire ice bolt")           → { damage: 25, repeated: false }  // 3 elements + combo
+ *   baseDamage("aaaaaaaaaaaaaaaaaaaa")    → { damage: 5, repeated: false }  // length only → min
+ *   baseDamage("fire fire fire fire")     → { damage: 5, repeated: false }  // word-repeat penalty
+ *   baseDamage("arcane shadow lightning fire ice") → { damage: 30, repeated: false } // max clamp
+ *   baseDamage("fire ice bolt shadow arcane", ["fire ice bolt shadow arcane"])
+ *                                         → { damage: 20, repeated: true }  // echo after max
+ *   baseDamage("fire", ["fire"])          → { damage: 5, repeated: true }   // cross-cast echo
+ *   baseDamage("fire!", ["fire"])         → { damage: 5, repeated: true }   // punctuation ignored
+ */
+
+const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
+  fire: ["fire", "flame", "ember", "blaze", "inferno"],
+  ice: ["ice", "frost", "freeze", "glacier", "chill"],
+  lightning: ["lightning", "thunder", "spark", "bolt", "shock"],
+  shadow: ["shadow", "dark", "void", "night", "gloom"],
+  arcane: ["arcane", "mystic", "rune", "mana", "ward"],
+  nature: ["nature", "vine", "root", "bloom", "thorn"],
+  water: ["water", "wave", "tide", "ocean", "flood"],
+  earth: ["earth", "stone", "quake", "boulder", "crush"],
+  wind: ["wind", "gale", "breeze", "storm", "gust"],
+  holy: ["holy", "light", "divine", "radiant", "bless"],
+};
+
+const DAMAGE_PER_ELEMENT = 5;
+const COMBO_BONUS = 4;
+const LENGTH_CAP_CHARS = 40;
+const LENGTH_DAMAGE_PER_CHAR = 0.15;
+const REPEAT_PENALTY = 2;
+/** Flat penalty when echo key matches a recent cast. */
+const CROSS_CAST_PENALTY = 10;
+const MIN_DAMAGE = 5;
+const MAX_DAMAGE = 30;
+
+function tokenize(spell: string): string[] {
+  return spell
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** Echo key from the same tokens the scorer uses ("fire!" ≡ "fire"). */
+function echoKey(spell: string): string {
+  return tokenize(spell).join(" ");
+}
+
+function matchedElements(words: string[]): Set<string> {
+  const found = new Set<string>();
+  for (const [element, keywords] of Object.entries(ELEMENT_KEYWORDS)) {
+    if (words.some((w) => keywords.includes(w))) {
+      found.add(element);
+    }
+  }
+  return found;
+}
+
+function repeatPenalty(words: string[]): number {
+  const counts = new Map<string, number>();
+  for (const w of words) {
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  let extras = 0;
+  for (const n of counts.values()) {
+    if (n > 1) extras += n - 1;
+  }
+  return extras * REPEAT_PENALTY;
+}
+
+/**
+ * Pure, sync damage for a typed spell. Clamped to 5–30.
+ * Pass recentSpells (same player) to apply a cross-cast echo penalty.
+ */
+export function baseDamage(
+  spell: string,
+  recentSpells: string[] = [],
+): { damage: number; repeated: boolean } {
+  const words = tokenize(spell);
+  if (words.length === 0) {
+    return { damage: MIN_DAMAGE, repeated: false };
+  }
+
+  const elements = matchedElements(words);
+  const elementDamage = elements.size * DAMAGE_PER_ELEMENT;
+  const combo =
+    elements.size >= 2 ? (elements.size - 1) * COMBO_BONUS : 0;
+  const lengthChars = Math.min(spell.trim().length, LENGTH_CAP_CHARS);
+  const lengthDamage = lengthChars * LENGTH_DAMAGE_PER_CHAR;
+  const wordPenalty = repeatPenalty(words);
+
+  const key = echoKey(spell);
+  const repeated = recentSpells.some((prior) => echoKey(prior) === key);
+  const crossCastPenalty = repeated ? CROSS_CAST_PENALTY : 0;
+
+  // Max-clamp first so echo still bites spells that already hit the ceiling.
+  const capped = Math.min(
+    MAX_DAMAGE,
+    Math.round(elementDamage + combo + lengthDamage - wordPenalty),
+  );
+  const damage = Math.max(MIN_DAMAGE, capped - crossCastPenalty);
+  return { damage, repeated };
+}

@@ -1,6 +1,6 @@
 import { query } from "./_generated/server";
 
-/** Harmless template leftover — keeps Convex client wiring buildable. */
+/** Lightweight health check query used to verify Convex client wiring. */
 export const health = query({
   args: {},
   handler: async () => {

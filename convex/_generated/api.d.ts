@@ -8,7 +8,9 @@
  * @module
  */
 
-import type * as myFunctions from "../myFunctions.js";
+import type * as health from "../health.js";
+import type * as lib_scoring from "../lib/scoring.js";
+import type * as spells from "../spells.js";
 
 import type {
   ApiFromModules,
@@ -17,7 +19,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  myFunctions: typeof myFunctions;
+  health: typeof health;
+  "lib/scoring": typeof lib_scoring;
+  spells: typeof spells;
 }>;
 
 /**

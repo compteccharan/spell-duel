@@ -13,8 +13,6 @@ dist-ssr
 *.local
 
 # Env (keep example)
-.env
-.env.local
 .env*
 !.env.example
 
@@ -32,5 +30,3 @@ dist-ssr
 # Local / tooling
 .claude/
 _scaffold/
-.env.local.bak
-.env.local
