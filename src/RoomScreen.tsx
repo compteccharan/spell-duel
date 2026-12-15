@@ -323,8 +323,12 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <div className="result-panel">
+        <header className="duel-header">
           <p className="brand">Spell Duel</p>
+          <p className="tagline">Room error</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
+        </header>
+        <div className="result-panel">
           <h1 className="result-title">Room error</h1>
           <p className="result-sub">{joinError}</p>
           <button type="button" className="cast-btn" onClick={onLeave}>
@@ -339,7 +343,11 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <p className="tagline">Entering room {code}…</p>
+        <header className="duel-header">
+          <p className="brand">Spell Duel</p>
+          <p className="tagline">Entering room {code}…</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
+        </header>
       </div>
     );
   }
@@ -348,8 +356,12 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <div className="result-panel">
+        <header className="duel-header">
           <p className="brand">Spell Duel</p>
+          <p className="tagline">Room not found</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
+        </header>
+        <div className="result-panel">
           <h1 className="result-title">Room not found</h1>
           <p className="result-sub">That code does not match an open room.</p>
           <button type="button" className="cast-btn" onClick={onLeave}>

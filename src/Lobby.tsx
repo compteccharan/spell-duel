@@ -29,12 +29,20 @@ export default function Lobby({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Keep raw input while typing; sanitize on blur / submit only. */
+  function commitDisplayName(): string {
+    const next = sanitizeClientName(displayName) || displayName;
+    if (next !== displayName) onDisplayNameChange(next);
+    return next;
+  }
+
   async function onCreate() {
     playUiClick();
+    const name = commitDisplayName();
     setBusy(true);
     setError(null);
     try {
-      const { code } = await createRoom({ guestId, displayName });
+      const { code } = await createRoom({ guestId, displayName: name });
       onEnterRoom(code);
     } catch (err) {
       setError(errorMessage(err, "Could not create room."));
@@ -48,13 +56,14 @@ export default function Lobby({
     const code = joinCode.trim().toUpperCase();
     if (!code) return;
     playUiClick();
+    const name = commitDisplayName();
     setBusy(true);
     setError(null);
     try {
       const result = await joinRoom({
         code,
         guestId,
-        displayName,
+        displayName: name,
         explicit: true,
       });
       onEnterRoom(result.code);
@@ -84,12 +93,10 @@ export default function Lobby({
             value={displayName}
             disabled={busy}
             data-testid="display-name"
-            onChange={(e) =>
-              onDisplayNameChange(sanitizeClientName(e.target.value))
-            }
-            onBlur={() =>
-              onDisplayNameChange(sanitizeClientName(displayName) || displayName)
-            }
+            onChange={(e) => onDisplayNameChange(e.target.value)}
+            onBlur={() => {
+              commitDisplayName();
+            }}
           />
         </label>
 
@@ -99,6 +106,7 @@ export default function Lobby({
           disabled={busy}
           onClick={() => {
             playUiClick();
+            commitDisplayName();
             onPractice();
           }}
         >

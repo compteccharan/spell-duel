@@ -109,9 +109,7 @@ export const mergeGuest = mutation({
     }
 
     const merged = account.mergedGuestIds ?? [];
-    if (merged.includes(guestId)) {
-      return { ok: true as const, merged: false as const, reason: "already" };
-    }
+    const alreadyListed = merged.includes(guestId);
 
     // Another account already claimed this guest?
     const claimedElsewhere = await guestClaimedByOther(
@@ -124,6 +122,23 @@ export const mergeGuest = mutation({
     }
 
     const guest = await playerByGuest(ctx, guestId);
+
+    // Same guestId was merged into this account earlier, but a guest row was
+    // recreated (e.g. sign-out → play as guest → sign-in again). Fold the new
+    // history in; still reject when claimed by a different account above.
+    if (alreadyListed) {
+      if (!guest || guest._id === account._id) {
+        return { ok: true as const, merged: false as const, reason: "already" };
+      }
+      if (guest.workosUserId && guest.workosUserId !== identity.subject) {
+        throw new ConvexError("That guest belongs to another account.");
+      }
+      await reassignGuestHistory(ctx, guest, account);
+      await recordGuestMergeClaim(ctx, guestId, account._id);
+      await ctx.db.delete(guest._id);
+      return { ok: true as const, merged: true as const, reason: "remerged" };
+    }
+
     if (!guest) {
       // Nothing to merge — still record so retries are no-ops.
       await recordGuestMergeClaim(ctx, guestId, account._id);

@@ -24,6 +24,18 @@ export function getGuestId(): string {
 }
 
 /**
+ * After a guest is merged into an account, mint a fresh browser guest id +
+ * fun name so a later guest session cannot recreate the merged guest row.
+ */
+export function rotateGuestIdentity(): { guestId: string; displayName: string } {
+  const guestId = crypto.randomUUID();
+  localStorage.setItem(GUEST_ID_KEY, guestId);
+  const displayName = randomGuestWizardName();
+  localStorage.setItem(DISPLAY_NAME_KEY, displayName);
+  return { guestId, displayName };
+}
+
+/**
  * Load the saved display name, or generate a fun guest wizard name
  * like "Ember Whisper #42" (persisted so it stays stable).
  */

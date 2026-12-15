@@ -321,6 +321,153 @@ async function openDuel(label: string) {
   );
 }
 
+// --- recreated guest after merge: same account remerges; other account rejected ---
+{
+  const runTag = crypto.randomUUID().slice(0, 8);
+  const guestId = guest("remerge");
+  await client.mutation(api.rooms.createRoom, {
+    guestId,
+    displayName: `Remerge-${runTag}`,
+  });
+  const guestRow = convexRun("testHelpers:getPlayerByGuest", {
+    guestId,
+  }) as { playerId: string };
+
+  convexRun("testHelpers:seedAppliedSpell", {
+    playerId: guestRow.playerId,
+    text: `remerge first ${runTag}`,
+    damage: 9,
+    tier: "uncommon",
+  });
+
+  const sub = subject();
+  const id = { subject: sub, name: `RemergeAcct-${runTag}` };
+  convexRun("players:ensureAccount", {}, id);
+  const first = convexRun("players:mergeGuest", { guestId }, id) as {
+    ok: boolean;
+    merged: boolean;
+  };
+  assert.equal(first.ok, true);
+  assert.equal(first.merged, true);
+
+  const accountAfterFirst = convexRun("testHelpers:getPlayerByWorkos", {
+    workosUserId: sub,
+  }) as {
+    playerId: string;
+    wins: number;
+    totalDamage: number;
+    matchesPlayed: number;
+  };
+
+  // Guest row gone; recreate with the same browser guest id (sign-out → guest play).
+  assert.equal(
+    convexRun("testHelpers:getPlayerByGuest", { guestId }),
+    null,
+  );
+  const foeId = guest("remerge-foe");
+  const created = await client.mutation(api.rooms.createRoom, {
+    guestId,
+    displayName: `Remerge2-${runTag}`,
+  });
+  await client.mutation(api.rooms.joinRoom, {
+    code: created.code,
+    guestId: foeId,
+    displayName: `RemergeFoe-${runTag}`,
+    explicit: true,
+  });
+  const snap = await client.query(api.rooms.getRoom, {
+    code: created.code,
+    guestId,
+  });
+  assert.ok(snap?.duel?.duelId, "remerge: duel started");
+  const rematchDuelId = snap!.duel!.duelId;
+
+  convexRun("testHelpers:seedAppliedSpell", {
+    playerId: snap!.yourPlayerId!,
+    text: `remerge second ${runTag}`,
+    damage: 15,
+    tier: "rare",
+  });
+
+  convexRun("testHelpers:setDuelHp", { duelId: rematchDuelId, player2Hp: 1 });
+  const stuck = convexRun("testHelpers:createStuckPendingCast", {
+    duelId: rematchDuelId,
+    text: `ko remerge ${runTag}`,
+  }) as { ok: boolean; spellId: string };
+  assert.equal(stuck.ok, true);
+  const judged = convexRun("judgement:applyJudgement", {
+    spellId: stuck.spellId,
+    tier: "mythic",
+    multiplier: 1,
+    narration: "{caster} finished {opponent}",
+    fromCache: false,
+    cacheResult: false,
+  }) as { ok: boolean };
+  assert.equal(judged.ok, true);
+
+  const guestAfter = convexRun("testHelpers:getPlayerByGuest", {
+    guestId,
+  }) as {
+    playerId: string;
+    wins: number;
+    matchesPlayed: number;
+    totalDamage: number;
+  };
+  assert.equal(guestAfter.wins, 1);
+  assert.ok(guestAfter.totalDamage > 0);
+
+  const rematch = convexRun("players:mergeGuest", { guestId }, id) as {
+    ok: boolean;
+    merged: boolean;
+    reason?: string;
+  };
+  assert.equal(rematch.ok, true);
+  assert.equal(rematch.merged, true);
+  assert.equal(rematch.reason, "remerged");
+
+  const accountAfter = convexRun("testHelpers:getPlayerByWorkos", {
+    workosUserId: sub,
+  }) as {
+    playerId: string;
+    wins: number;
+    matchesPlayed: number;
+    totalDamage: number;
+    mergedGuestIds: string[];
+  };
+  assert.ok(accountAfter.mergedGuestIds.includes(guestId));
+  assert.equal(
+    accountAfter.wins,
+    (accountAfterFirst.wins ?? 0) + guestAfter.wins,
+  );
+  assert.equal(
+    accountAfter.matchesPlayed,
+    (accountAfterFirst.matchesPlayed ?? 0) + guestAfter.matchesPlayed,
+  );
+  assert.ok(
+    accountAfter.totalDamage > (accountAfterFirst.totalDamage ?? 0),
+    "remerge should fold new guest damage into the same account",
+  );
+  assert.equal(
+    convexRun("testHelpers:getPlayerByGuest", { guestId }),
+    null,
+  );
+
+  // Recreate again; a different account still cannot claim this guestId.
+  await client.mutation(api.rooms.createRoom, {
+    guestId,
+    displayName: `RemergeOther-${runTag}`,
+  });
+  const subOther = subject();
+  const idOther = { subject: subOther, name: `RemergeOtherAcct-${runTag}` };
+  convexRun("players:ensureAccount", {}, idOther);
+  convexRunExpectFail(
+    "players:mergeGuest",
+    { guestId },
+    idOther,
+    "already merged",
+  );
+}
+
 // --- signed-in mutations ignore a spoofed guestId ---
 {
   const runTag = crypto.randomUUID().slice(0, 8);

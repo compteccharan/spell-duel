@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@workos-inc/authkit-react";
 import { useConvexAuth, useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
@@ -9,42 +9,11 @@ import RoomScreen from "./RoomScreen";
 import {
   getDisplayName,
   getGuestId,
+  rotateGuestIdentity,
   saveDisplayName,
   takePendingRoom,
 } from "./lib/guest";
 import { unlockAudio } from "./audio/sfx";
-
-/**
- * One ensureAccount + mergeGuest per sign-in (not per AuthBar mount / screen).
- * ensureAccount only seeds displayName on create; never renames existing accounts.
- */
-function AccountBootstrap() {
-  const { isAuthenticated, isLoading } = useConvexAuth();
-  const ensureAccount = useMutation(api.players.ensureAccount);
-  const mergeGuest = useMutation(api.players.mergeGuest);
-
-  useEffect(() => {
-    if (!isAuthenticated || isLoading) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        await ensureAccount({});
-        if (cancelled) return;
-        const guestId = getGuestId();
-        if (guestId) {
-          await mergeGuest({ guestId });
-        }
-      } catch {
-        // Non-fatal: guest play still works; retry on next auth readiness.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated, isLoading, ensureAccount, mergeGuest]);
-
-  return null;
-}
 
 type Screen =
   | { kind: "lobby" }
@@ -76,12 +45,84 @@ function initialScreen(): Screen {
   return code ? { kind: "room", code } : { kind: "lobby" };
 }
 
+/**
+ * One ensureAccount + mergeGuest per sign-in (not per AuthBar mount / screen).
+ * ensureAccount only seeds displayName on create; never renames existing accounts.
+ * RoomScreen / Practice must wait for `ready` when signed in so merge finishes first.
+ */
+function useAccountBootstrap(onGuestRotated: (displayName: string) => void): {
+  ready: boolean;
+} {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const ensureAccount = useMutation(api.players.ensureAccount);
+  const mergeGuest = useMutation(api.players.mergeGuest);
+  const onGuestRotatedRef = useRef(onGuestRotated);
+  onGuestRotatedRef.current = onGuestRotated;
+
+  const authSession = isLoading ? null : isAuthenticated ? "auth" : "guest";
+  const [doneSession, setDoneSession] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (authSession === null) return;
+
+    if (authSession === "guest") {
+      setDoneSession("guest");
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        await ensureAccount({});
+        if (cancelled) return;
+        const guestId = getGuestId();
+        if (guestId) {
+          const result = await mergeGuest({ guestId });
+          if (cancelled) return;
+          if (result.merged) {
+            const next = rotateGuestIdentity();
+            onGuestRotatedRef.current(next.displayName);
+          }
+        }
+      } catch {
+        // Non-fatal: guest play still works; retry on next auth readiness.
+      } finally {
+        if (!cancelled) setDoneSession("auth");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      setDoneSession(null);
+    };
+  }, [authSession, ensureAccount, mergeGuest]);
+
+  if (authSession === "guest") return { ready: true };
+  if (authSession === "auth") return { ready: doneSession === "auth" };
+  return { ready: false };
+}
+
 export default function App() {
   const { user, isLoading } = useAuth();
   const [screen, setScreen] = useState<Screen>(() => initialScreen());
   const [displayName, setDisplayName] = useState(() => getDisplayName());
+  // Bump after merge rotates localStorage guest id so Lobby remounts with a fresh id.
+  const [guestGeneration, setGuestGeneration] = useState(0);
+
+  function onDisplayNameChange(name: string) {
+    setDisplayName(name);
+    saveDisplayName(name);
+  }
+
+  function onGuestRotated(name: string) {
+    onDisplayNameChange(name);
+    setGuestGeneration((g) => g + 1);
+  }
+
+  const { ready: accountReady } = useAccountBootstrap(onGuestRotated);
 
   // After AuthKit finishes /callback, restore lobby or pending room.
+  // Room restore still waits for accountReady before RoomScreen mounts.
   useEffect(() => {
     if (screen.kind !== "callback") return;
     if (isLoading) return;
@@ -109,10 +150,9 @@ export default function App() {
     };
   }, []);
 
-  function onDisplayNameChange(name: string) {
-    setDisplayName(name);
-    saveDisplayName(name);
-  }
+  const playScreens =
+    screen.kind === "room" || screen.kind === "practice";
+  const preparingAccount = playScreens && !accountReady;
 
   let body: ReactNode;
   if (screen.kind === "callback") {
@@ -121,6 +161,15 @@ export default function App() {
         <header className="duel-header">
           <p className="brand">Spell Duel</p>
           <p className="tagline">Signing you in…</p>
+        </header>
+      </div>
+    );
+  } else if (preparingAccount) {
+    body = (
+      <div className="duel-shell">
+        <header className="duel-header">
+          <p className="brand">Spell Duel</p>
+          <p className="tagline">Preparing your account…</p>
         </header>
       </div>
     );
@@ -146,6 +195,7 @@ export default function App() {
   } else {
     body = (
       <Lobby
+        key={guestGeneration}
         displayName={displayName}
         onDisplayNameChange={onDisplayNameChange}
         onPractice={() => setScreen({ kind: "practice" })}
@@ -155,10 +205,5 @@ export default function App() {
     );
   }
 
-  return (
-    <>
-      <AccountBootstrap />
-      {body}
-    </>
-  );
+  return body;
 }
