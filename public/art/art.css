@@ -260,16 +260,20 @@
 /* 960x540 viewport. Each layer is 1120px wide so it can drift +-80px without showing edges.
    Parallax: set --mx (-1..1) on .sd-scene from a pointer handler; each layer multiplies it by its own depth. */
 .sd-scene { position: relative; width: 960px; height: 540px; overflow: hidden; background: var(--sd-night); --mx: 0; isolation: isolate; }
-/* Alias used by layout docs / Trail findings; same element as .sd-scene */
-.sd-stage { position: relative; overflow: hidden; }
 @media (max-width: 520px) {
   /* Let index.css size .arena-scene; keep layers clipped without forcing 540px box */
   .sd-scene.arena-scene {
     height: auto;
     max-height: none;
+    /* Scene box height (aspect 960/540); used so layer width tracks height, not a fixed 1120px */
+    --layer-h: 100%;
   }
   .sd-scene.arena-scene .sd-scene__layer {
-    height: 100%;
+    height: var(--layer-h);
+    /* Designed 1120×540 (~2.074:1). 100% is scene width; 1120/960 keeps width = height × 1120/540 */
+    width: calc(100% * 1120 / 960);
+    left: calc(100% * -80 / 960);
+    background-size: 100% 100%;
   }
 }
 .sd-scene__layer { position: absolute; top: 0; left: -80px; width: 1120px; height: 540px; background-size: 100% 100%; background-repeat: no-repeat; pointer-events: none; }
