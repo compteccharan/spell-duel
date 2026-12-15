@@ -5,16 +5,19 @@
  * Failures/timeouts never throw to callers that expect graceful fallback.
  */
 import { internalAction } from "./_generated/server";
+import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { Supermemory } from "supermemory";
 import {
   MEMORY_TEST_TAG_PREFIX,
+  MERGED_GUEST_NAMESPACE_LIMIT,
   RECALL_LIMIT,
   RECALL_TIMEOUT_MS,
   formatPracticeMemory,
   playerContainerTag,
   sanitizeMemoryContent,
+  sanitizeRecalledSnippets,
   snippetsFromSearchResults,
 } from "./lib/memoryText";
 
@@ -29,7 +32,7 @@ function getClient(timeoutInSeconds = 5): Supermemory | null {
 }
 
 async function record(
-  ctx: { runMutation: (ref: any, args: any) => Promise<unknown> },
+  ctx: Pick<ActionCtx, "runMutation">,
   args: {
     kind: "write" | "read";
     containerTag: string;
@@ -41,6 +44,50 @@ async function record(
     await ctx.runMutation(internal.memoryLog.recordAttempt, args);
   } catch {
     // Observability must never break the duel path.
+  }
+}
+
+/** Shared write path: get client, add, map timeouts, record attempt. */
+async function addMemory(
+  ctx: Pick<ActionCtx, "runMutation">,
+  containerTag: string,
+  content: string,
+  documentId: string | undefined,
+  opts?: { timeoutInSeconds?: number; metadataSource?: string },
+): Promise<{ ok: true; containerTag: string } | { ok: false; reason: string }> {
+  const timeoutInSeconds = opts?.timeoutInSeconds ?? 8;
+  const client = getClient(timeoutInSeconds);
+  if (!client) {
+    await record(ctx, {
+      kind: "write",
+      containerTag,
+      ok: false,
+      reason: "no-key",
+    });
+    return { ok: false, reason: "no-key" };
+  }
+
+  try {
+    await client.add(
+      containerTag,
+      {
+        content,
+        id: documentId,
+        dreaming: "instant",
+        metadata: { source: opts?.metadataSource ?? "spell-duel" },
+      },
+      { maxRetries: 0, timeoutInSeconds },
+    );
+    await record(ctx, { kind: "write", containerTag, ok: true, reason: "ok" });
+    return { ok: true, containerTag };
+  } catch (err) {
+    const reason =
+      err instanceof Error && err.name === "SupermemoryTimeoutError"
+        ? "timeout"
+        : "error";
+    console.error("supermemory write failed", reason);
+    await record(ctx, { kind: "write", containerTag, ok: false, reason });
+    return { ok: false, reason };
   }
 }
 
@@ -66,40 +113,7 @@ export const storePlayerMemory = internalAction({
       });
       return { ok: false as const, reason: "empty" };
     }
-
-    const client = getClient(8);
-    if (!client) {
-      await record(ctx, {
-        kind: "write",
-        containerTag,
-        ok: false,
-        reason: "no-key",
-      });
-      return { ok: false as const, reason: "no-key" };
-    }
-
-    try {
-      await client.add(
-        containerTag,
-        {
-          content,
-          id: args.documentId,
-          dreaming: "instant",
-          metadata: { source: "spell-duel" },
-        },
-        { maxRetries: 0, timeoutInSeconds: 8 },
-      );
-      await record(ctx, { kind: "write", containerTag, ok: true, reason: "ok" });
-      return { ok: true as const, containerTag };
-    } catch (err) {
-      const reason =
-        err instanceof Error && err.name === "SupermemoryTimeoutError"
-          ? "timeout"
-          : "error";
-      console.error("supermemory write failed", reason);
-      await record(ctx, { kind: "write", containerTag, ok: false, reason });
-      return { ok: false as const, reason };
-    }
+    return await addMemory(ctx, containerTag, content, args.documentId);
   },
 });
 
@@ -134,68 +148,65 @@ export const storePracticeMemory = internalAction({
       });
       return { ok: false, reason: "empty" };
     }
-    const client = getClient(8);
-    if (!client) {
-      await record(ctx, {
-        kind: "write",
-        containerTag,
-        ok: false,
-        reason: "no-key",
-      });
-      return { ok: false, reason: "no-key" };
-    }
-    try {
-      await client.add(
-        containerTag,
-        {
-          content,
-          id: `practice-${args.spellId}`,
-          dreaming: "instant",
-          metadata: { source: "spell-duel" },
-        },
-        { maxRetries: 0, timeoutInSeconds: 8 },
-      );
-      await record(ctx, { kind: "write", containerTag, ok: true, reason: "ok" });
-      return { ok: true, containerTag };
-    } catch (err) {
-      const reason =
-        err instanceof Error && err.name === "SupermemoryTimeoutError"
-          ? "timeout"
-          : "error";
-      console.error("supermemory practice write failed", reason);
-      await record(ctx, { kind: "write", containerTag, ok: false, reason });
-      return { ok: false, reason };
-    }
+    return await addMemory(
+      ctx,
+      containerTag,
+      content,
+      `practice-${args.spellId}`,
+    );
   },
 });
 
+async function searchOneNamespace(
+  client: Supermemory,
+  containerTag: string,
+  query: string,
+): Promise<string[]> {
+  const response = await client.search(
+    containerTag,
+    {
+      query,
+      limit: RECALL_LIMIT,
+      searchMode: "hybrid",
+      rewriteQuery: false,
+    },
+    { maxRetries: 0, timeoutInSeconds: RECALL_TIMEOUT_MS / 1000 },
+  );
+  return snippetsFromSearchResults(response.results ?? [], RECALL_LIMIT);
+}
+
 /**
- * Recall top memories for a caster. Always resolves; empty on failure/timeout.
+ * Recall top memories for a caster (account + bounded merged guest namespaces).
+ * Always resolves; empty on failure/timeout.
  */
 export const recallPlayerMemories = internalAction({
   args: {
     playerId: v.id("players"),
     query: v.optional(v.string()),
-    /** Test-only: skip SDK and record a failed read. */
+    /** Test-only: skip SDK and record a failed read (exercised by check-memory). */
     forceFail: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const containerTag = playerContainerTag(args.playerId);
+    const primaryTag = playerContainerTag(args.playerId);
     if (args.forceFail) {
       await record(ctx, {
         kind: "read",
-        containerTag,
+        containerTag: primaryTag,
         ok: false,
         reason: "forced-fail",
       });
-      return { ok: false as const, snippets: [] as string[], reason: "forced-fail" };
+      return {
+        ok: false as const,
+        snippets: [] as string[],
+        reason: "forced-fail",
+      };
     }
 
     const client = getClient(RECALL_TIMEOUT_MS / 1000);
     if (!client) {
       await record(ctx, {
         kind: "read",
-        containerTag,
+        containerTag: primaryTag,
         ok: false,
         reason: "no-key",
       });
@@ -207,32 +218,65 @@ export const recallPlayerMemories = internalAction({
       120,
     );
 
+    let mergedGuestIds: Array<typeof args.playerId> = [];
     try {
-      const response = await client.search(
-        containerTag,
-        {
-          query,
-          limit: RECALL_LIMIT,
-          searchMode: "hybrid",
-          rewriteQuery: false,
-        },
-        { maxRetries: 0, timeoutInSeconds: RECALL_TIMEOUT_MS / 1000 },
+      mergedGuestIds = await ctx.runQuery(
+        internal.memoryLog.listMergedGuestPlayerIds,
+        { accountId: args.playerId },
       );
-      const snippets = snippetsFromSearchResults(response.results ?? [], RECALL_LIMIT);
+    } catch {
+      mergedGuestIds = [];
+    }
+
+    const tags = [
+      primaryTag,
+      ...mergedGuestIds
+        .slice(0, MERGED_GUEST_NAMESPACE_LIMIT)
+        .map((id) => playerContainerTag(id)),
+    ];
+
+    try {
+      const collected: string[] = [];
+      let lastReason = "empty";
+      for (const tag of tags) {
+        try {
+          const found = await searchOneNamespace(client, tag, query);
+          for (const s of found) {
+            if (!collected.includes(s)) collected.push(s);
+          }
+          if (found.length) lastReason = "ok";
+        } catch (err) {
+          lastReason =
+            err instanceof Error && err.name === "SupermemoryTimeoutError"
+              ? "timeout"
+              : "error";
+          // Continue other namespaces; overall failure only if nothing gathered.
+        }
+        if (collected.length >= RECALL_LIMIT) break;
+      }
+
+      const snippets = sanitizeRecalledSnippets(
+        collected.slice(0, RECALL_LIMIT),
+      );
+      const ok = snippets.length > 0;
       await record(ctx, {
         kind: "read",
-        containerTag,
-        ok: true,
-        reason: snippets.length ? "ok" : "empty",
+        containerTag: primaryTag,
+        ok,
+        reason: ok ? "ok" : lastReason,
       });
-      return { ok: true as const, snippets, reason: "ok" };
+      return {
+        ok,
+        snippets,
+        reason: ok ? "ok" : lastReason,
+      };
     } catch (err) {
       const reason =
         err instanceof Error && err.name === "SupermemoryTimeoutError"
           ? "timeout"
           : "error";
       console.error("supermemory recall failed", reason);
-      await record(ctx, { kind: "read", containerTag, ok: false, reason });
+      await record(ctx, { kind: "read", containerTag: primaryTag, ok: false, reason });
       return { ok: false as const, snippets: [] as string[], reason };
     }
   },
@@ -246,7 +290,6 @@ export const testWriteAndSearch = internalAction({
   args: {
     suffix: v.optional(v.string()),
     content: v.optional(v.string()),
-    forceFail: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const suffix =
@@ -260,70 +303,37 @@ export const testWriteAndSearch = internalAction({
         `Test duel won vs Morgrath · Adept (ko); dealt 42 dmg; elements fire/ice; signature "frost spark barrage" (rare)`,
     );
 
-    if (args.forceFail) {
-      await record(ctx, {
-        kind: "write",
+    const written = await addMemory(
+      ctx,
+      containerTag,
+      content,
+      `test-${suffix}`,
+      { metadataSource: "spell-duel-test" },
+    );
+    if (!written.ok) {
+      return {
+        ok: false as const,
         containerTag,
-        ok: false,
-        reason: "forced-fail",
-      });
+        wrote: false,
+        snippets: [] as string[],
+        reason: written.reason,
+      };
+    }
+
+    const client = getClient(RECALL_TIMEOUT_MS / 1000);
+    if (!client) {
       await record(ctx, {
         kind: "read",
         containerTag,
         ok: false,
-        reason: "forced-fail",
-      });
-      return {
-        ok: false as const,
-        containerTag,
-        wrote: false,
-        snippets: [] as string[],
-        reason: "forced-fail",
-      };
-    }
-
-    const client = getClient(8);
-    if (!client) {
-      await record(ctx, {
-        kind: "write",
-        containerTag,
-        ok: false,
         reason: "no-key",
       });
       return {
         ok: false as const,
         containerTag,
-        wrote: false,
+        wrote: true,
         snippets: [] as string[],
         reason: "no-key",
-      };
-    }
-
-    try {
-      await client.add(
-        containerTag,
-        {
-          content,
-          id: `test-${suffix}`,
-          dreaming: "instant",
-          metadata: { source: "spell-duel-test" },
-        },
-        { maxRetries: 0, timeoutInSeconds: 8 },
-      );
-      await record(ctx, { kind: "write", containerTag, ok: true, reason: "ok" });
-    } catch (err) {
-      const reason =
-        err instanceof Error && err.name === "SupermemoryTimeoutError"
-          ? "timeout"
-          : "error";
-      console.error("supermemory test write failed", reason);
-      await record(ctx, { kind: "write", containerTag, ok: false, reason });
-      return {
-        ok: false as const,
-        containerTag,
-        wrote: false,
-        snippets: [] as string[],
-        reason,
       };
     }
 

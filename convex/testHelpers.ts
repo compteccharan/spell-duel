@@ -6,6 +6,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { loadAiTurnContext } from "./aiDuel";
+import { newPlayerDefaults } from "./lib/identity";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { applyDuelStatsOnce } from "./lib/stats";
 
@@ -231,8 +232,87 @@ export const getGuestMergeClaim = internalQuery({
     return {
       guestId: row.guestId,
       accountId: row.accountId,
+      guestPlayerIds: row.guestPlayerIds ?? [],
       mergedAt: row.mergedAt,
     };
+  },
+});
+
+/**
+ * Insert a pending practice spell (no duel) for judge/memory tests.
+ * Does not schedule judge/watchdog — callers invoke judgeCast / applyJudgement.
+ */
+export const createPracticePendingCast = internalMutation({
+  args: {
+    text: v.optional(v.string()),
+    casterName: v.optional(v.string()),
+    playerId: v.optional(v.id("players")),
+    guestId: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const text = (args.text ?? "ember spark").trim().slice(0, 200);
+    const { damage: floorDamage, repeated } = baseDamage(text, []);
+    let casterName = (args.casterName?.trim() || "Wizard").slice(0, 40);
+    let guestId = args.guestId?.trim();
+    let playerId = args.playerId;
+    if (playerId) {
+      const player = await ctx.db.get(playerId);
+      if (player) {
+        casterName = player.displayName;
+        guestId = player.guestId ?? guestId;
+      }
+    }
+    const now = Date.now();
+    const spellId = await ctx.db.insert("spells", {
+      text,
+      player: guestId ?? (playerId ? String(playerId) : "practice"),
+      guestId,
+      casterName,
+      damage: 0,
+      createdAt: now,
+      playerId,
+      status: "pending",
+      baseDamage: floorDamage,
+      normalizedKey: cacheKey(text),
+      elements: elementsForSpell(text),
+      castTimeMs: 0,
+      repeated,
+      allowLlm: false,
+    });
+    return {
+      ok: true as const,
+      spellId,
+      normalizedKey: cacheKey(text),
+      casterName,
+    };
+  },
+});
+
+/** Ensure a throwaway guest player exists for memory/judge tests. */
+export const ensureTestGuestPlayer = internalMutation({
+  args: {
+    guestId: v.string(),
+    displayName: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const guestId = args.guestId.trim().slice(0, 80);
+    if (!guestId) return { ok: false as const, reason: "bad-guest" };
+    const existing = await ctx.db
+      .query("players")
+      .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
+      .unique();
+    if (existing) {
+      return { ok: true as const, playerId: existing._id, created: false as const };
+    }
+    const displayName = (args.displayName?.trim() || "MemTest Wizard").slice(0, 40);
+    const playerId = await ctx.db.insert("players", {
+      displayName,
+      nameLower: displayName.toLowerCase(),
+      guestId,
+      isGuest: true,
+      ...newPlayerDefaults(),
+    });
+    return { ok: true as const, playerId, created: true as const };
   },
 });
 
@@ -419,45 +499,6 @@ export const getPlayerAiFlags = internalQuery({
       aiRivalKey: row.aiRivalKey ?? null,
       guestId: row.guestId ?? null,
       displayName: row.displayName,
-    };
-  },
-});
-
-/** Test-only: inspect Supermemory attempt log for a container tag (no content). */
-export const listMemoryAttempts = internalQuery({
-  args: {
-    containerTag: v.string(),
-    limit: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const tag = args.containerTag.trim();
-    const limit = Math.min(20, Math.max(1, args.limit ?? 10));
-    const rows = await ctx.db
-      .query("memoryAttempts")
-      .withIndex("by_containerTag_and_at", (q) => q.eq("containerTag", tag))
-      .order("desc")
-      .take(limit);
-    return rows.map((r) => ({
-      kind: r.kind,
-      containerTag: r.containerTag,
-      ok: r.ok,
-      reason: r.reason ?? null,
-      at: r.at,
-    }));
-  },
-});
-
-/** Test-only: whether a finished duel scheduled Supermemory writes. */
-export const getDuelMemoryFlags = internalQuery({
-  args: { duelId: v.id("duels") },
-  handler: async (ctx, args) => {
-    const duel = await ctx.db.get(args.duelId);
-    if (!duel) return null;
-    return {
-      duelId: duel._id,
-      status: duel.status,
-      statsAppliedAt: duel.statsAppliedAt ?? null,
-      memoryScheduledAt: duel.memoryScheduledAt ?? null,
     };
   },
 });

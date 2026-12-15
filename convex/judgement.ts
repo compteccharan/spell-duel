@@ -14,7 +14,6 @@ import {
   DEFAULT_OPPONENT_NAME,
   clampTier,
   fallbackNarration,
-  fallbackNarrationTemplates,
   fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
@@ -322,7 +321,7 @@ type ApplyArgs = {
   narration: string;
   fromCache: boolean;
   cacheResult?: boolean;
-  /** When true, this cast's narration may cite personal history — cache a generic template only. */
+  /** When true, personal history shaped narration — never write the shared cache. */
   memoryAware?: boolean;
 };
 
@@ -346,15 +345,18 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     spell.playerId,
   );
   const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
-  // Convert real names → {caster}/{opponent} before cache; skip cache on leftovers.
-  // Memory-aware lines stay on this cast only — shared cache gets a generic template.
+  // Convert real names → {caster}/{opponent} once; reuse for apply + cache.
+  const tokenizedTemplate = toCacheNarrationTemplate(
+    args.narration,
+    casterName,
+    opponentName,
+  );
   const personalizedTemplate =
-    toCacheNarrationTemplate(args.narration, casterName, opponentName) ??
+    tokenizedTemplate ??
     narrationWithNamePlaceholders(args.narration, casterName, opponentName);
-  const genericTemplate = fallbackNarrationTemplates(tier)[0]!;
-  const cacheTemplate = args.memoryAware
-    ? genericTemplate
-    : toCacheNarrationTemplate(args.narration, casterName, opponentName);
+  // Memory-aware casts must not populate the shared judgements cache at all
+  // (no canned fallback line, no history-influenced tier/narration leak).
+  const cacheTemplate = args.memoryAware ? null : tokenizedTemplate;
   const narration = fillNarrationTemplate(
     personalizedTemplate,
     casterName,
@@ -382,6 +384,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
   });
 
   const shouldCache =
+    !args.memoryAware &&
     args.cacheResult === true &&
     normalizedKey !== "" &&
     cacheTemplate != null;
@@ -517,7 +520,7 @@ export const applyJudgement = internalMutation({
     fromCache: v.boolean(),
     /** Skip writing weak timeout/fallback results into the global cache. */
     cacheResult: v.optional(v.boolean()),
-    /** Personal-history narration: cache generic template only. */
+    /** Personal-history narration: skip shared judgements cache entirely. */
     memoryAware: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {

@@ -160,8 +160,9 @@ export async function applyDuelStatsOnce(
     const best = await bestCastForPlayer(ctx, duelId, playerId);
     const bestPatch = maybeUpgradeBest(player, best);
 
+    let result: "win" | "loss" | "draw" = "draw";
+
     if (vsAi) {
-      let result: "win" | "loss" | "draw" = "draw";
       let aiWins = player.aiWins ?? 0;
       let aiLosses = player.aiLosses ?? 0;
 
@@ -183,67 +184,38 @@ export async function applyDuelStatsOnce(
         updatedAt: now,
         ...bestPatch,
       });
-
-      await ctx.db.insert("matchHistory", {
-        playerId,
-        duelId,
-        opponentName,
-        result,
-        endReason,
-        bestCastText: best?.text,
-        bestCastTier: best?.tier ?? undefined,
-        bestCastDamage: best?.damage,
-        endedAt,
-      });
-
-      memoryJobs.push({
-        playerId,
-        content: formatDuelMemory({
-          result:
-            result === "win" ? "won" : result === "loss" ? "lost" : "draw",
-          opponentName,
-          endReason,
-          elements,
-          bestCastText: best?.text,
-          bestCastTier: best?.tier,
-          damageDealt: damage,
-          vsAi,
-        }),
-      });
-      continue;
-    }
-
-    let result: "win" | "loss" | "draw" = "draw";
-    let wins = player.wins ?? 0;
-    let losses = player.losses ?? 0;
-    let currentWinStreak = player.currentWinStreak ?? 0;
-    let bestWinStreak = player.bestWinStreak ?? 0;
-
-    if (endReason === "abandoned" || !duel.winnerId) {
-      result = "draw";
-      currentWinStreak = 0;
-    } else if (duel.winnerId === playerId) {
-      result = "win";
-      wins += 1;
-      currentWinStreak += 1;
-      bestWinStreak = Math.max(bestWinStreak, currentWinStreak);
     } else {
-      result = "loss";
-      losses += 1;
-      currentWinStreak = 0;
-    }
+      let wins = player.wins ?? 0;
+      let losses = player.losses ?? 0;
+      let currentWinStreak = player.currentWinStreak ?? 0;
+      let bestWinStreak = player.bestWinStreak ?? 0;
 
-    await ctx.db.patch(playerId, {
-      wins,
-      losses,
-      matchesPlayed: (player.matchesPlayed ?? 0) + 1,
-      totalDamage: (player.totalDamage ?? 0) + damage,
-      currentWinStreak,
-      bestWinStreak,
-      elementCounts: mergeElementCounts(player.elementCounts, elements),
-      updatedAt: now,
-      ...bestPatch,
-    });
+      if (endReason === "abandoned" || !duel.winnerId) {
+        result = "draw";
+        currentWinStreak = 0;
+      } else if (duel.winnerId === playerId) {
+        result = "win";
+        wins += 1;
+        currentWinStreak += 1;
+        bestWinStreak = Math.max(bestWinStreak, currentWinStreak);
+      } else {
+        result = "loss";
+        losses += 1;
+        currentWinStreak = 0;
+      }
+
+      await ctx.db.patch(playerId, {
+        wins,
+        losses,
+        matchesPlayed: (player.matchesPlayed ?? 0) + 1,
+        totalDamage: (player.totalDamage ?? 0) + damage,
+        currentWinStreak,
+        bestWinStreak,
+        elementCounts: mergeElementCounts(player.elementCounts, elements),
+        updatedAt: now,
+        ...bestPatch,
+      });
+    }
 
     await ctx.db.insert("matchHistory", {
       playerId,
@@ -272,7 +244,7 @@ export async function applyDuelStatsOnce(
     });
   }
 
-  await ctx.db.patch(duelId, { statsAppliedAt: now, memoryScheduledAt: now });
+  await ctx.db.patch(duelId, { statsAppliedAt: now });
 
   // Schedule Supermemory writes (Node action); failures never stall the duel.
   for (const job of memoryJobs) {

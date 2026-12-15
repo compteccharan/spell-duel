@@ -1,8 +1,10 @@
 /**
- * Observability for Supermemory read/write attempts (no content/secrets).
+ * Observability for Supermemory read/write attempts (no content/secrets),
+ * plus queries that map merged guest namespaces for recall.
  */
 import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
+import { MERGED_GUEST_NAMESPACE_LIMIT } from "./lib/memoryText";
 
 export const recordAttempt = internalMutation({
   args: {
@@ -25,7 +27,7 @@ export const recordAttempt = internalMutation({
   },
 });
 
-/** Latest attempts for a container tag (test helper). */
+/** Latest attempts for a container tag (test / observability helper). */
 export const listAttempts = internalQuery({
   args: {
     containerTag: v.string(),
@@ -46,5 +48,30 @@ export const listAttempts = internalQuery({
       reason: r.reason ?? null,
       at: r.at,
     }));
+  },
+});
+
+/**
+ * Deleted guest player ids whose Supermemory namespaces should still be
+ * searched for this account (bounded).
+ */
+export const listMergedGuestPlayerIds = internalQuery({
+  args: { accountId: v.id("players") },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("guestMerges")
+      .withIndex("by_accountId", (q) => q.eq("accountId", args.accountId))
+      .take(12);
+    const ids: Array<(typeof args)["accountId"]> = [];
+    for (const row of rows) {
+      for (const id of row.guestPlayerIds ?? []) {
+        if (ids.includes(id)) continue;
+        ids.push(id);
+        if (ids.length >= MERGED_GUEST_NAMESPACE_LIMIT) {
+          return ids;
+        }
+      }
+    }
+    return ids;
   },
 });
