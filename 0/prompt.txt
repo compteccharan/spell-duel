@@ -1,0 +1,59 @@
+Read AGENTS.md first. Fix ALL of these open Entire Trail #21 review findings on this branch (session 7, Duel the AI) in one pass. Check each against current code:
+
+[01M9WX24C0TM]
+Severity:  medium
+Location: convex/lib/aiSchedule.ts:23-26
+
+Every AI turn schedules a watchdog carrying only the duel ID, so a completed turn's watchdog can fire while a subsequent AI turn is thinking. `convex/aiDuel.ts:477–503` checks only the current seat/thinking state and then forces a fallback action, prematurely replacing a healthy later turn and potentially leaving two generators competing to commit. Pass the expected turn counter through the scheduled action, watchdog, and commit, rejecting work from earlier turns.
+[01M9WX24BHTY]
+Severity:  high
+Location: convex/aiDuel.ts:74-76
+
+These shared AI seats use predictable guest IDs such as `ai-rival:sylvara`, which `convex/lib/identity.ts:63–70` accepts as acting identities without excluding AI players. A signed-in caller can also submit that ID to `mergeGuest`; `convex/players.ts:157–162,327` then reassigns the rival's duels to their account and deletes the shared AI row, affecting other users' matches. Keep synthetic seats outside client-resolvable guest identities and reject them in guest merge operations.
+[01M9WX1KA07Y]
+Severity:  medium
+Location: scripts/check-ai.mts:219-275
+
+The "injection" check forces model failure before casting the injection text, so the AI always picks from the fallback list and the model is never prompted. The check can't fail and doesn't prove the stated guarantee. The difficulty loop also never covers the apprentice fizzle or the archmage counter-element hint. `void before;` is leftover debris.
+[01M9WX1K9G2F]
+Severity:  low
+Location: convex/aiDuel.ts:507-544
+
+The test-only hooks `setForceAiModelFailure`, `forceRunAiTurn` and the `forceAiModelFailure` duel field live in the production `aiDuel.ts` and schema. The repo already keeps these in `convex/testHelpers.ts`. `forceRunAiTurn` also schedules a second `runAiTurn` alongside the one already scheduled, so it races with it.
+[01M9WX1K90H9]
+Severity:  low
+Location: convex/aiDuel.ts:432-451
+
+AI spell rows are stored under the human's `player`/`guestId`/`rateLimitKey`. The human's LLM budget is charged twice per AI turn: once in `runAiTurn` and again in `judgeCast`. Because Practice looks up echo history by the `player` key, AI casts can also land in the human's echo history. Give AI casts their own key, or skip the second budget charge.
+[01M9WX1K8GJ8]
+Severity:  medium
+Location: convex/aiDuel.ts:126-289
+
+`startAiDuel`, `rematchAiDuel` and `leaveAiDuel` duplicate the room-code allocation, rematch and forfeit logic in `rooms.ts` instead of extending it. The originals were also not taught about AI rooms: `rooms.rematch` on an AI room code calls `startDuel` with `isVsAi: false` against the AI seat. The AI never moves in that duel, and the human can collect PvP wins.
+[01M9WX1K82M6]
+Severity:  medium
+Location: src/AiDuelScreen.tsx
+
+`AiDuelScreen` is about 550 lines copied almost line for line from `RoomScreen`: duel-id reset, cast-baseline/FX effect, result sounds, arena, and last-cast block. Any future fix to the room arena now has to be made twice. Extract the shared arena/cast-sequence logic, or add an AI variant to RoomScreen. The unused `displayName: _displayName` prop is also left over.
+[01M9WX1K7KTE]
+Severity:  low
+Location: convex/judgement.ts:472-478
+
+`turnDeadline: foeIsAi ? undefined : undefined` is a no-op ternary, and the comment above it describes a branch that doesn't exist. Setting `aiThinking: true` here is also redundant, because `scheduleAiThinking` writes both fields again immediately.
+[01M9WX1K7461]
+Severity:  low
+Location: convex/aiDuel.ts:494-503
+
+The watchdog leaves dead logic behind. It computes a fallback `text` that is only returned, never cast, because `runAiTurn` picks its own. It also patches `aiTaunt`, which `commitAiCast` overwrites right away. Remove both.
+[01M9WX1K6MZY]
+Severity:  medium
+Location: convex/aiDuel.ts:477-505
+
+`aiTurnWatchdog` gets only `duelId` and checks only `aiThinking`/`turnPlayerId`, with no `turnCounter`. A watchdog scheduled for AI turn N can fire during AI turn N+1's thinking window, set `forceAiModelFailure`, and start a second `runAiTurn`. Its fallback commit wins the race and the real LLM cast is rejected as `already-pending`. Pass the turn counter and bail when it no longer matches, as `fizzleTurn` does.
+[01M9WX0ZF6E9]
+Severity:  medium
+Location: convex/aiDuel.ts:50-80
+
+Each AI seat is a normal guest `players` row whose `guestId` is the fixed string `ai-rival:<key>`. Guest ids work as bearer credentials in `resolveActor`/`ensureActorPlayer`, so an unauthenticated client can pass `guestId: "ai-rival:sylvara"` and become the challenger in every user's AI room. From there it can `castInRoom` on the AI's turn, `leaveRoom` to force a forfeit and close the victim's room, or rename the rival. A signed-in user can also call `mergeGuest` with that id, which moves every AI duel, room and spell onto their own account. Fix this by giving AI seats no guest id (or an unguessable one) and rejecting `isAi` rows in `resolveActor`, `ensureGuestPlayer` and `mergeGuest`.
+
+Guidance: medium findings must be fixed properly (real injection test: the injection check must run with the model ENABLED and assert the AI still casts a normal spell; dedupe room/duel helpers between rooms.ts and aiDuel.ts into shared lib helpers; extract the shared duel-screen pieces from RoomScreen/AiDuelScreen into shared components/hooks so AiDuelScreen is thin; harden the watchdog with the expected turn/cast identity so a stale watchdog can't act on a newer turn; fix the AI seat players-row issue as described (e.g. a dedicated AI identity that cannot be claimed/merged/collide, excluded from guest flows, names, leaderboards and merges)). Low: keep test-only hooks internal and clearly gated (internal functions, not public), store AI spell rows under the AI seat not the human (keep rate-limit accounting on the human key), remove the no-op ternary and dead watchdog code. Then run npx convex codegen, npx convex dev --once, npm run build, and all check scripts (check-lib, check-room-code, check-judge, check-timer, check-room-flow, check-accounts, check-ai); CONVEX_URL is in the environment; never read .env files. If check-judge returns common for "fire malevolent blackhole" it is probably the LLM rate limit from back-to-back runs - wait 90s and rerun. Report per-finding changes and outputs. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
