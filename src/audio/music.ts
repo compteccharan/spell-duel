@@ -80,8 +80,9 @@ let unlocked = false;
 /** At least one play() has resolved (or mute deferred unlock). */
 let playbackOk = false;
 let fadeRaf = 0;
+/** Bumped by cancelFade so a stale safePlay resolve cannot start a crossfade. */
+let fadeEpoch = 0;
 let ready = false;
-let settingsHooked = false;
 
 function setSlotGain(slot: Slot, level: number): void {
   if (slot.gain) {
@@ -147,6 +148,7 @@ function ensureSlot(track: MusicTrack): Slot {
 }
 
 function cancelFade(): void {
+  fadeEpoch += 1;
   if (fadeRaf) {
     cancelAnimationFrame(fadeRaf);
     fadeRaf = 0;
@@ -186,55 +188,50 @@ function safePlay(slot: Slot): Promise<boolean> {
 function crossfadeTo(next: MusicTrack): void {
   if (!hasWindow()) return;
   cancelFade();
+  const epoch = fadeEpoch;
 
   const nextSlot = ensureSlot(next);
   const prev = current;
-  const prevSlot = prev && prev !== next ? slots[prev] : null;
+  const prevSlot = prev ? slots[prev] : null;
 
-  const endVol = targetGain();
   const fromVol = prevSlot ? getSlotGain(prevSlot) : 0;
   setSlotGain(nextSlot, 0);
 
-  if (!isMuted()) {
-    void safePlay(nextSlot).then((ok) => {
-      if (ok) playbackOk = true;
-    });
-  }
+  // Keep the outgoing bed until the next track is actually playing — otherwise a
+  // cold ensureSlot + load can silence the lobby for >1s, then snap in at full gain.
+  void safePlay(nextSlot).then((ok) => {
+    if (!ok || epoch !== fadeEpoch || desired !== next || current === next) return;
 
-  current = next;
-  publishTestApi();
+    playbackOk = true;
+    current = next;
+    publishTestApi();
 
-  if (prev === next) {
-    setSlotGain(nextSlot, endVol);
-    applyMuteToAllSlots();
-    return;
-  }
-
-  const t0 = performance.now();
-  const step = (now: number) => {
-    const t = Math.min(1, (now - t0) / CROSSFADE_MS);
-    const vol = targetGain();
-    // While muted, keep both gains at 0 — never restore outgoing level from fromVol.
-    if (isMuted()) {
-      setSlotGain(nextSlot, 0);
-      if (prevSlot) setSlotGain(prevSlot, 0);
-    } else {
-      setSlotGain(nextSlot, vol * t);
-      if (prevSlot) setSlotGain(prevSlot, fromVol * (1 - t));
-    }
-    if (t < 1) {
-      fadeRaf = requestAnimationFrame(step);
-    } else {
-      fadeRaf = 0;
-      setSlotGain(nextSlot, vol);
-      if (prevSlot && prev && prev !== next) {
-        setSlotGain(prevSlot, 0);
-        prevSlot.el.pause();
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / CROSSFADE_MS);
+      const vol = targetGain();
+      // While muted, keep both gains at 0 — never restore outgoing level from fromVol.
+      if (isMuted()) {
+        setSlotGain(nextSlot, 0);
+        if (prevSlot) setSlotGain(prevSlot, 0);
+      } else {
+        setSlotGain(nextSlot, vol * t);
+        if (prevSlot) setSlotGain(prevSlot, fromVol * (1 - t));
       }
-      applyMuteToAllSlots();
-    }
-  };
-  fadeRaf = requestAnimationFrame(step);
+      if (t < 1) {
+        fadeRaf = requestAnimationFrame(step);
+      } else {
+        fadeRaf = 0;
+        setSlotGain(nextSlot, vol);
+        if (prevSlot) {
+          setSlotGain(prevSlot, 0);
+          prevSlot.el.pause();
+        }
+        applyMuteToAllSlots();
+      }
+    };
+    fadeRaf = requestAnimationFrame(step);
+  });
 }
 
 function syncPlayback(): void {
@@ -283,17 +280,14 @@ export function unlockMusicFromGesture(): boolean {
 function ensureReady(): void {
   if (ready || !hasWindow()) return;
   ready = true;
-  if (!settingsHooked) {
-    settingsHooked = true;
-    subscribeAudioSettings(() => {
-      cancelFade();
-      if (!unlocked) {
-        applyMuteToAllSlots();
-        return;
-      }
-      syncPlayback();
-    });
-  }
+  subscribeAudioSettings(() => {
+    cancelFade();
+    if (!unlocked) {
+      applyMuteToAllSlots();
+      return;
+    }
+    syncPlayback();
+  });
   publishTestApi();
 }
 
