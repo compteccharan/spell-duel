@@ -745,4 +745,57 @@ async function openDuel(label: string) {
   assert.notEqual(row.displayName, "x");
 }
 
+// --- AI rival names are reserved; humans stay unique under that name ---
+{
+  const runTag = crypto.randomUUID().slice(0, 8);
+  const rivalName = "Sylvara Tidewhisper";
+  // Adept duel creates Sylvara's AI row first.
+  await client.mutation(api.aiDuel.startAiDuel, {
+    difficulty: "adept",
+    guestId: guest("ai-reserve"),
+    displayName: `VsAi-${runTag}`,
+  });
+
+  const g1 = guest("sylvara-1");
+  const g2 = guest("sylvara-2");
+  await client.mutation(api.players.ensureGuest, {
+    guestId: g1,
+    displayName: rivalName,
+  });
+  await client.mutation(api.players.ensureGuest, {
+    guestId: g2,
+    displayName: rivalName,
+  });
+
+  const row1 = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: g1,
+  }) as { displayName: string };
+  const row2 = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: g2,
+  }) as { displayName: string };
+  assert.notEqual(
+    row1.displayName,
+    rivalName,
+    "AI rival name must be reserved for humans",
+  );
+  assert.notEqual(
+    row2.displayName,
+    rivalName,
+    "AI rival name must be reserved for humans",
+  );
+  assert.notEqual(
+    row1.displayName,
+    row2.displayName,
+    "two guests claiming an AI name must not collide",
+  );
+  assert.ok(
+    row1.displayName.startsWith(`${rivalName} #`),
+    `expected unique suffix, got ${row1.displayName}`,
+  );
+  assert.ok(
+    row2.displayName.startsWith(`${rivalName} #`),
+    `expected unique suffix, got ${row2.displayName}`,
+  );
+}
+
 console.log("check-accounts: ok");

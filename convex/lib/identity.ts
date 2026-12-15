@@ -109,17 +109,18 @@ export async function allocateUniqueName(
     }
   }
 
-  // .first() tolerates duplicate legacy nameLower rows (.unique() would throw).
-  // AI seats do not occupy the human name pool.
+  // Collect (not .first()): an older AI row must not hide a later human
+  // collision, and AI rival names are reserved (any matching row is taken).
   const taken = async (candidateLower: string) => {
-    const row = await ctx.db
+    const rows = await ctx.db
       .query("players")
       .withIndex("by_nameLower", (q) => q.eq("nameLower", candidateLower))
-      .first();
-    if (!row) return false;
-    if (row.isAi) return false;
-    if (excludePlayerId && row._id === excludePlayerId) return false;
-    return true;
+      .collect();
+    for (const row of rows) {
+      if (excludePlayerId && row._id === excludePlayerId) continue;
+      return true;
+    }
+    return false;
   };
 
   const tryCandidate = async (candidate: string) => {
