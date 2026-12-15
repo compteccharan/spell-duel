@@ -20,6 +20,16 @@ export default function App() {
         <p className="text-center text-sm">
           Convex: {health === undefined ? "connecting…" : health.ok ? "ready" : "down"}
         </p>
+        {/* TEMP: remove after verifying Sentry capture */}
+        <button
+          type="button"
+          className="mx-auto px-4 py-2 border-2 border-slate-300 dark:border-slate-700"
+          onClick={() => {
+            throw new Error("Break the world");
+          }}
+        >
+          Break the world
+        </button>
       </main>
     </>
   );
