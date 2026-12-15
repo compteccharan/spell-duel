@@ -272,6 +272,7 @@ export const judgeCast = internalAction({
       guestId: string | null;
       rateLimitKey: string | null;
       isAiCaster: boolean;
+      allowLlm: boolean;
       normalizedKey: string;
       baseDamage: number;
       duelId: string | null;
@@ -311,8 +312,8 @@ export const judgeCast = internalAction({
         ),
       };
     } else {
-      // AI casts already charged the human LLM budget in runAiTurn.
-      let allowLlm = true;
+      // AI casts: preserve runAiTurn budget (no second charge, no LLM if denied).
+      let allowLlm = cast.isAiCaster ? cast.allowLlm : true;
       if (!cast.isAiCaster) {
         const budget = await ctx.runMutation(
           internal.judgement.consumeLlmBudget,

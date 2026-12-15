@@ -6,8 +6,17 @@ import {
 const GUEST_ID_KEY = "spellDuel.guestId";
 const DISPLAY_NAME_KEY = "spellDuel.displayName";
 const PENDING_ROOM_KEY = "spellDuel.pendingRoom";
+const PENDING_MODE_KEY = "spellDuel.pendingMode";
 
 export const DEFAULT_DISPLAY_NAME = "Wizard";
+
+/** Play mode restored after AuthKit redirect. */
+export type PendingPlayMode = "room" | "ai";
+
+export type PendingPlay = {
+  code: string;
+  mode: PendingPlayMode;
+};
 
 /** Client-side sanitize (mirrors server rules; server re-validates). */
 export function sanitizeClientName(raw: string): string {
@@ -63,24 +72,38 @@ export function playerKey(guestId: string, matchId: string): string {
   return `${guestId}:${matchId}`;
 }
 
-/** Remember a lobby room code across the AuthKit redirect. */
-export function savePendingRoom(code: string | null): void {
+/** Remember a room/AI duel code (+ mode) across the AuthKit redirect. */
+export function savePendingRoom(
+  code: string | null,
+  mode: PendingPlayMode = "room",
+): void {
   if (!code) {
     sessionStorage.removeItem(PENDING_ROOM_KEY);
+    sessionStorage.removeItem(PENDING_MODE_KEY);
     return;
   }
   sessionStorage.setItem(PENDING_ROOM_KEY, code.trim().toUpperCase());
+  sessionStorage.setItem(PENDING_MODE_KEY, mode);
 }
 
-export function takePendingRoom(): string | null {
+export function takePendingRoom(): PendingPlay | null {
   const code = sessionStorage.getItem(PENDING_ROOM_KEY);
+  const mode = sessionStorage.getItem(PENDING_MODE_KEY);
   sessionStorage.removeItem(PENDING_ROOM_KEY);
+  sessionStorage.removeItem(PENDING_MODE_KEY);
   if (!code) return null;
-  return code.trim().toUpperCase();
+  return {
+    code: code.trim().toUpperCase(),
+    mode: mode === "ai" ? "ai" : "room",
+  };
 }
 
-export function peekPendingRoom(): string | null {
+export function peekPendingRoom(): PendingPlay | null {
   const code = sessionStorage.getItem(PENDING_ROOM_KEY);
   if (!code) return null;
-  return code.trim().toUpperCase();
+  const mode = sessionStorage.getItem(PENDING_MODE_KEY);
+  return {
+    code: code.trim().toUpperCase(),
+    mode: mode === "ai" ? "ai" : "room",
+  };
 }

@@ -114,11 +114,6 @@ export function isReservedAiGuestId(guestId: string): boolean {
   return guestId.trim().toLowerCase().startsWith("ai-rival:");
 }
 
-/** @deprecated Use aiSpellPlayerKey — kept for older call sites during migration. */
-export function aiGuestId(rivalKey: string): string {
-  return aiSpellPlayerKey(rivalKey);
-}
-
 export const AI_THINK_MIN_MS = 1_500;
 export const AI_THINK_MAX_MS = 3_000;
 /** Server watchdog so an AI turn can never stall the duel. */

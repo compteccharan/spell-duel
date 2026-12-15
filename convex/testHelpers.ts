@@ -5,7 +5,7 @@
 import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import { counterElement } from "./ai/rivals";
+import { loadAiTurnContext } from "./aiDuel";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { applyDuelStatsOnce } from "./lib/stats";
 
@@ -393,29 +393,16 @@ export const forceRunAiTurn = internalMutation({
 export const getAiTurnSnapshot = internalQuery({
   args: { duelId: v.id("duels") },
   handler: async (ctx, args) => {
-    const duel = await ctx.db.get(args.duelId);
-    if (!duel || !duel.isVsAi) return null;
-    // Reuse the production context query fields via a thin re-read.
-    const human = await ctx.db.get(duel.player1Id);
-    if (!human) return null;
-    const recent = await ctx.db
-      .query("spells")
-      .withIndex("by_duelId_and_playerId", (q) =>
-        q.eq("duelId", duel._id).eq("playerId", human._id),
-      )
-      .order("desc")
-      .take(8);
-    const lastHuman = recent.find((s) => s.status === "applied");
-    const playerLastElement = lastHuman?.elements?.[0] ?? null;
+    const snap = await loadAiTurnContext(ctx, args.duelId);
+    if (!snap) return null;
     return {
-      turnCounter: duel.turnCounter ?? 0,
-      aiThinking: duel.aiThinking === true,
-      playerLastElement,
-      playerLastTier:
-        typeof lastHuman?.tier === "string" ? lastHuman.tier : null,
-      counterElement: counterElement(playerLastElement),
-      forceAiModelFailure: duel.forceAiModelFailure === true,
-      forceAiFizzle: duel.forceAiFizzle === true,
+      turnCounter: snap.turnCounter,
+      aiThinking: snap.aiThinking,
+      playerLastElement: snap.playerLastElement,
+      playerLastTier: snap.playerLastTier,
+      counterElement: snap.counterElement,
+      forceAiModelFailure: snap.forceAiModelFailure,
+      forceAiFizzle: snap.forceAiFizzle,
     };
   },
 });

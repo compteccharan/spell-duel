@@ -362,16 +362,6 @@ for (const difficulty of difficulties) {
         return true;
       }
     }
-    // Nudge only if thinking stalled without forcing model failure.
-    if (
-      room?.duel?.status === "active" &&
-      room.duel.turnPlayerId !== humanId &&
-      !room.duel.pendingCastId &&
-      room.duel.aiThinking
-    ) {
-      // Wait for the scheduled model run; do not force failure.
-      return false;
-    }
     return false;
   }, 90_000);
 

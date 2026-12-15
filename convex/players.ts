@@ -133,6 +133,7 @@ export const mergeGuest = mutation({
     if (guestRow?.isAi) {
       throw new ConvexError("Cannot merge an AI rival seat.");
     }
+    // playerByGuest already returns null for AI / reserved ids.
     const guest = await playerByGuest(ctx, guestId);
 
     // Same guestId was merged into this account earlier, but a guest row was
@@ -141,9 +142,6 @@ export const mergeGuest = mutation({
     if (alreadyClaimedByUs) {
       if (!guest || guest._id === account._id) {
         return { ok: true as const, merged: false as const, reason: "already" };
-      }
-      if (guest.isAi) {
-        throw new ConvexError("Cannot merge an AI rival seat.");
       }
       if (guest.workosUserId && guest.workosUserId !== identity.subject) {
         throw new ConvexError("That guest belongs to another account.");
@@ -158,10 +156,6 @@ export const mergeGuest = mutation({
       // Nothing to merge — still record so retries are no-ops.
       await recordGuestMergeClaim(ctx, guestId, account._id);
       return { ok: true as const, merged: false as const, reason: "missing" };
-    }
-
-    if (guest.isAi) {
-      throw new ConvexError("Cannot merge an AI rival seat.");
     }
 
     if (guest._id === account._id) {

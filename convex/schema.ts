@@ -109,7 +109,8 @@ export default defineSchema({
     aiTaunt: v.optional(v.string()),
     /**
      * Test-only: next AI turn skips the model and uses fallback spells.
-     * Never set from client mutations.
+     * Never set from client mutations. The AI turn watchdog passes
+     * forceModelFailure to runAiTurn instead of patching this field.
      */
     forceAiModelFailure: v.optional(v.boolean()),
     /**
@@ -172,6 +173,11 @@ export default defineSchema({
     normalizedKey: v.optional(v.string()),
     appliedAt: v.optional(v.number()),
     repeated: v.optional(v.boolean()),
+    /**
+     * Budget decision from runAiTurn for AI casts. When false, judgeCast
+     * must not call paid models even if the spell is uncached.
+     */
+    allowLlm: v.optional(v.boolean()),
   })
     .index("by_player", ["player"])
     .index("by_duelId", ["duelId"])

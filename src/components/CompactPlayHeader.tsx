@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { PendingPlayMode } from "../lib/guest";
 import AuthBar from "./AuthBar";
 
 type Props = {
@@ -6,6 +7,7 @@ type Props = {
   subtitle: ReactNode;
   onProfile?: () => void;
   pendingRoomCode?: string | null;
+  pendingMode?: PendingPlayMode;
   /** Extra actions (Copy link, Leave, Lobby…) rendered in the compact bar. */
   actions?: ReactNode;
   /** Optional timer / status row below the bar. */
@@ -21,6 +23,7 @@ export default function CompactPlayHeader({
   subtitle,
   onProfile,
   pendingRoomCode,
+  pendingMode,
   actions,
   below,
   testId,
@@ -34,7 +37,11 @@ export default function CompactPlayHeader({
         </p>
       </div>
       <div className="play-header__bar">
-        <AuthBar onProfile={onProfile} pendingRoomCode={pendingRoomCode} />
+        <AuthBar
+          onProfile={onProfile}
+          pendingRoomCode={pendingRoomCode}
+          pendingMode={pendingMode}
+        />
         {actions ? (
           <div className="play-header__actions">{actions}</div>
         ) : null}

@@ -6,7 +6,7 @@ import {
   internalQuery,
   mutation,
 } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
@@ -54,26 +54,16 @@ async function ensureAiPlayer(
     .withIndex("by_aiRivalKey", (q) => q.eq("aiRivalKey", rival.key))
     .unique();
 
-  // Migrate legacy rows that still used guestId = ai-rival:<key>.
-  const legacy =
-    existing ??
-    (await ctx.db
-      .query("players")
-      .withIndex("by_guestId", (q) =>
-        q.eq("guestId", aiSpellPlayerKey(rival.key)),
-      )
-      .unique());
-
-  if (legacy) {
+  if (existing) {
     const needsPatch =
-      legacy.displayName !== rival.name ||
-      legacy.avatar !== rival.favoriteElement ||
-      !legacy.isAi ||
-      legacy.aiRivalKey !== rival.key ||
-      legacy.guestId != null ||
-      legacy.isGuest;
+      existing.displayName !== rival.name ||
+      existing.avatar !== rival.favoriteElement ||
+      !existing.isAi ||
+      existing.aiRivalKey !== rival.key ||
+      existing.guestId != null ||
+      existing.isGuest;
     if (needsPatch) {
-      await ctx.db.patch(legacy._id, {
+      await ctx.db.patch(existing._id, {
         displayName: rival.name,
         nameLower: nameKey(rival.name),
         avatar: rival.favoriteElement,
@@ -84,7 +74,7 @@ async function ensureAiPlayer(
         updatedAt: Date.now(),
       });
     }
-    return legacy._id;
+    return existing._id;
   }
 
   return await ctx.db.insert("players", {
@@ -96,6 +86,22 @@ async function ensureAiPlayer(
     ...newPlayerDefaults(),
     avatar: rival.favoriteElement,
   });
+}
+
+/** True when this room is (or was) an AI duel seat. */
+async function roomIsAiDuel(
+  ctx: MutationCtx,
+  room: Doc<"rooms">,
+): Promise<boolean> {
+  if (room.challengerPlayerId) {
+    const challenger = await ctx.db.get(room.challengerPlayerId);
+    if (challenger?.isAi) return true;
+  }
+  if (room.activeDuelId) {
+    const duel = await ctx.db.get(room.activeDuelId);
+    if (duel?.isVsAi) return true;
+  }
+  return false;
 }
 
 async function startAiDuelRow(
@@ -189,6 +195,10 @@ export const rematchAiDuel = mutation({
       throw new ConvexError("You are not in this duel.");
     }
 
+    if (!(await roomIsAiDuel(ctx, room))) {
+      throw new ConvexError("Not an AI duel.");
+    }
+
     const aiId = room.challengerPlayerId;
     if (!aiId) throw new ConvexError("Missing AI rival.");
 
@@ -247,6 +257,10 @@ export const leaveAiDuel = mutation({
       return { ok: true as const };
     }
 
+    if (!(await roomIsAiDuel(ctx, room))) {
+      return { ok: true as const };
+    }
+
     if (room.activeDuelId) {
       const duel = await ctx.db.get(room.activeDuelId);
       if (duel && duel.status === "active" && duel.isVsAi) {
@@ -259,63 +273,69 @@ export const leaveAiDuel = mutation({
   },
 });
 
+/** Shared AI turn context derivation (production + test helpers). */
+export async function loadAiTurnContext(
+  ctx: QueryCtx,
+  duelId: Id<"duels">,
+) {
+  const duel = await ctx.db.get(duelId);
+  if (!duel || !duel.isVsAi) return null;
+  if (duel.status !== "active") return null;
+
+  const aiPlayer = await ctx.db.get(duel.player2Id);
+  const human = await ctx.db.get(duel.player1Id);
+  if (!aiPlayer || !human) return null;
+
+  const difficulty =
+    duel.aiDifficulty && isAiDifficulty(duel.aiDifficulty)
+      ? duel.aiDifficulty
+      : "adept";
+  const rival =
+    (duel.aiRivalKey ? rivalByKey(duel.aiRivalKey) : null) ??
+    rivalForDifficulty(difficulty);
+
+  // Derived player last cast only — never raw text for the rival prompt.
+  const recent = await ctx.db
+    .query("spells")
+    .withIndex("by_duelId_and_playerId", (q) =>
+      q.eq("duelId", duel._id).eq("playerId", human._id),
+    )
+    .order("desc")
+    .take(8);
+  const lastHuman = recent.find((s) => s.status === "applied");
+  const playerLastElement = lastHuman?.elements?.[0] ?? null;
+  const playerLastTier =
+    typeof lastHuman?.tier === "string" ? lastHuman.tier : null;
+
+  return {
+    duelId: duel._id,
+    roomId: duel.roomId,
+    status: duel.status,
+    turnPlayerId: duel.turnPlayerId,
+    aiPlayerId: aiPlayer._id,
+    humanPlayerId: human._id,
+    pendingCastId: duel.pendingCastId ?? null,
+    aiThinking: duel.aiThinking === true,
+    forceAiModelFailure: duel.forceAiModelFailure === true,
+    forceAiFizzle: duel.forceAiFizzle === true,
+    difficulty,
+    rivalKey: rival.key,
+    rivalName: rival.name,
+    rivalFavorite: rival.favoriteElement,
+    rivalVoice: rival.voice,
+    playerLastElement,
+    playerLastTier,
+    counterElement: counterElement(playerLastElement),
+    humanRateLimitKey: rateLimitKeyForPlayer(human),
+    humanGuestId: human.guestId ?? null,
+    turnCounter: duel.turnCounter ?? 0,
+  };
+}
+
 /** Context for the AI turn action. */
 export const getAiTurnContext = internalQuery({
   args: { duelId: v.id("duels") },
-  handler: async (ctx, args) => {
-    const duel = await ctx.db.get(args.duelId);
-    if (!duel || !duel.isVsAi) return null;
-    if (duel.status !== "active") return null;
-
-    const aiPlayer = await ctx.db.get(duel.player2Id);
-    const human = await ctx.db.get(duel.player1Id);
-    if (!aiPlayer || !human) return null;
-
-    const difficulty =
-      duel.aiDifficulty && isAiDifficulty(duel.aiDifficulty)
-        ? duel.aiDifficulty
-        : "adept";
-    const rival =
-      (duel.aiRivalKey ? rivalByKey(duel.aiRivalKey) : null) ??
-      rivalForDifficulty(difficulty);
-
-    // Derived player last cast only — never raw text for the rival prompt.
-    const recent = await ctx.db
-      .query("spells")
-      .withIndex("by_duelId_and_playerId", (q) =>
-        q.eq("duelId", duel._id).eq("playerId", human._id),
-      )
-      .order("desc")
-      .take(8);
-    const lastHuman = recent.find((s) => s.status === "applied");
-    const playerLastElement = lastHuman?.elements?.[0] ?? null;
-    const playerLastTier =
-      typeof lastHuman?.tier === "string" ? lastHuman.tier : null;
-
-    return {
-      duelId: duel._id,
-      roomId: duel.roomId,
-      status: duel.status,
-      turnPlayerId: duel.turnPlayerId,
-      aiPlayerId: aiPlayer._id,
-      humanPlayerId: human._id,
-      pendingCastId: duel.pendingCastId ?? null,
-      aiThinking: duel.aiThinking === true,
-      forceAiModelFailure: duel.forceAiModelFailure === true,
-      forceAiFizzle: duel.forceAiFizzle === true,
-      difficulty,
-      rivalKey: rival.key,
-      rivalName: rival.name,
-      rivalFavorite: rival.favoriteElement,
-      rivalVoice: rival.voice,
-      playerLastElement,
-      playerLastTier,
-      counterElement: counterElement(playerLastElement),
-      humanRateLimitKey: rateLimitKeyForPlayer(human),
-      humanGuestId: human.guestId ?? null,
-      turnCounter: duel.turnCounter ?? 0,
-    };
-  },
+  handler: async (ctx, args) => loadAiTurnContext(ctx, args.duelId),
 });
 
 /** Insert AI pending spell (or intentional fizzle) after the rival agent returns. */
@@ -328,6 +348,8 @@ export const commitAiCast = internalMutation({
     engine: v.optional(v.string()),
     /** Expected turn epoch; rejects stale generators from earlier turns. */
     turnCounter: v.optional(v.number()),
+    /** Budget decision from runAiTurn — preserved for judgeCast. */
+    allowLlm: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const duel = await ctx.db.get(args.duelId);
@@ -433,6 +455,7 @@ export const commitAiCast = internalMutation({
       elements: elementsForSpell(text),
       castTimeMs: 0,
       repeated,
+      allowLlm: args.allowLlm === true,
     });
 
     await ctx.db.patch(duel._id, {
@@ -482,9 +505,6 @@ export const aiTurnWatchdog = internalMutation({
     }
     if (!duel.aiThinking) return { ok: false as const, reason: "not-thinking" };
 
-    await ctx.db.patch(duel._id, {
-      forceAiModelFailure: true,
-    });
     await ctx.scheduler.runAfter(0, internal.ai.runAiTurn.runAiTurn, {
       duelId: duel._id,
       turnCounter: args.turnCounter,

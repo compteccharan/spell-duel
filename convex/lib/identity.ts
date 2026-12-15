@@ -234,15 +234,14 @@ export async function ensureGuestPlayer(
   const name =
     sanitized ?? (explicit ? "Wizard" : randomGuestWizardName());
 
-  // Look up raw row (playerByGuest already rejects AI / reserved ids).
-  const existingRaw = await ctx.db
+  // Raw lookup: reject AI seats before insert (playerByGuest would return null).
+  const existing = await ctx.db
     .query("players")
     .withIndex("by_guestId", (q) => q.eq("guestId", trimmedGuest))
     .unique();
-  if (existingRaw?.isAi) {
+  if (existing?.isAi) {
     throw new ConvexError("Invalid guest id.");
   }
-  const existing = existingRaw;
   const now = Date.now();
 
   if (existing) {

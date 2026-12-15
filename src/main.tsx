@@ -33,14 +33,19 @@ const redirectUri = import.meta.env.VITE_WORKOS_REDIRECT_URI as string;
 const authKitDevMode = true;
 
 function onRedirectCallback(params: { state?: unknown }) {
-  const state = params.state as { room?: string } | undefined;
+  const state = params.state as { room?: string; mode?: string } | undefined;
   const fromState =
     typeof state?.room === "string" ? state.room.trim().toUpperCase() : null;
-  const pending = fromState || takePendingRoom();
+  const modeFromState = state?.mode === "ai" ? "ai" : "room";
+  const stored = takePendingRoom();
+  const pending = fromState
+    ? { code: fromState, mode: modeFromState as "room" | "ai" }
+    : stored;
   if (pending) {
-    savePendingRoom(pending);
+    savePendingRoom(pending.code, pending.mode);
     const url = new URL(window.location.origin);
-    url.searchParams.set("room", pending);
+    url.searchParams.set("room", pending.code);
+    if (pending.mode === "ai") url.searchParams.set("mode", "ai");
     window.history.replaceState({}, "", url.toString());
   } else {
     window.history.replaceState({}, "", "/");

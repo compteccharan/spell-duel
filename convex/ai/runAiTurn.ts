@@ -118,6 +118,7 @@ export const runAiTurn = internalAction({
       fizzle: false,
       engine,
       turnCounter,
+      allowLlm,
     });
   },
 });

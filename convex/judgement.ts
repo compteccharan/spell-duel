@@ -149,6 +149,8 @@ export const getCastContext = internalQuery({
       rateLimitKey: rateLimitKey ?? guestId,
       /** AI casts already consumed human budget in runAiTurn — skip second charge. */
       isAiCaster,
+      /** Budget decision preserved from runAiTurn for AI casters. */
+      allowLlm: spell.allowLlm === true,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
       duelId: spell.duelId ?? null,

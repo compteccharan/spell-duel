@@ -78,7 +78,12 @@ export default function AiDuelScreen({ code, onLeave, onProfile }: Props) {
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <CompactPlayHeader subtitle="Loading AI duel…" onProfile={onProfile} />
+        <CompactPlayHeader
+          subtitle="Loading AI duel…"
+          onProfile={onProfile}
+          pendingRoomCode={code}
+          pendingMode="ai"
+        />
       </div>
     );
   }
@@ -149,6 +154,8 @@ export default function AiDuelScreen({ code, onLeave, onProfile }: Props) {
         <CompactPlayHeader
           subtitle="Preparing rival…"
           onProfile={onProfile}
+          pendingRoomCode={code}
+          pendingMode="ai"
           actions={
             <button type="button" className="ghost-btn" onClick={onBack}>
               Leave
@@ -188,6 +195,8 @@ export default function AiDuelScreen({ code, onLeave, onProfile }: Props) {
           </>
         }
         onProfile={onProfile}
+        pendingRoomCode={code}
+        pendingMode="ai"
         actions={
           <button type="button" className="ghost-btn" onClick={onBack}>
             Leave
