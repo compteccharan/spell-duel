@@ -422,3 +422,42 @@ export const getPlayerAiFlags = internalQuery({
     };
   },
 });
+
+/** Test-only: inspect Supermemory attempt log for a container tag (no content). */
+export const listMemoryAttempts = internalQuery({
+  args: {
+    containerTag: v.string(),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const tag = args.containerTag.trim();
+    const limit = Math.min(20, Math.max(1, args.limit ?? 10));
+    const rows = await ctx.db
+      .query("memoryAttempts")
+      .withIndex("by_containerTag_and_at", (q) => q.eq("containerTag", tag))
+      .order("desc")
+      .take(limit);
+    return rows.map((r) => ({
+      kind: r.kind,
+      containerTag: r.containerTag,
+      ok: r.ok,
+      reason: r.reason ?? null,
+      at: r.at,
+    }));
+  },
+});
+
+/** Test-only: whether a finished duel scheduled Supermemory writes. */
+export const getDuelMemoryFlags = internalQuery({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return null;
+    return {
+      duelId: duel._id,
+      status: duel.status,
+      statsAppliedAt: duel.statsAppliedAt ?? null,
+      memoryScheduledAt: duel.memoryScheduledAt ?? null,
+    };
+  },
+});

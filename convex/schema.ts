@@ -142,6 +142,8 @@ export default defineSchema({
     endedAt: v.optional(v.number()),
     /** Set when career stats have been applied (idempotent finish). */
     statsAppliedAt: v.optional(v.number()),
+    /** Set when Supermemory store was scheduled (idempotent with stats). */
+    memoryScheduledAt: v.optional(v.number()),
   })
     .index("by_roomId", ["roomId"])
     .index("by_status", ["status"])
@@ -218,4 +220,16 @@ export default defineSchema({
     bestCastDamage: v.optional(v.number()),
     endedAt: v.number(),
   }).index("by_playerId_and_endedAt", ["playerId", "endedAt"]),
+
+  /**
+   * Supermemory read/write attempt log (no content/secrets).
+   * Used by internal tests / observability only.
+   */
+  memoryAttempts: defineTable({
+    kind: v.union(v.literal("write"), v.literal("read")),
+    containerTag: v.string(),
+    ok: v.boolean(),
+    reason: v.optional(v.string()),
+    at: v.number(),
+  }).index("by_containerTag_and_at", ["containerTag", "at"]),
 });

@@ -14,6 +14,7 @@ import {
   DEFAULT_OPPONENT_NAME,
   clampTier,
   fallbackNarration,
+  fallbackNarrationTemplates,
   fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
@@ -321,6 +322,8 @@ type ApplyArgs = {
   narration: string;
   fromCache: boolean;
   cacheResult?: boolean;
+  /** When true, this cast's narration may cite personal history — cache a generic template only. */
+  memoryAware?: boolean;
 };
 
 async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
@@ -344,16 +347,16 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
   );
   const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
   // Convert real names → {caster}/{opponent} before cache; skip cache on leftovers.
-  const cacheTemplate = toCacheNarrationTemplate(
-    args.narration,
-    casterName,
-    opponentName,
-  );
-  const displayTemplate =
-    cacheTemplate ??
+  // Memory-aware lines stay on this cast only — shared cache gets a generic template.
+  const personalizedTemplate =
+    toCacheNarrationTemplate(args.narration, casterName, opponentName) ??
     narrationWithNamePlaceholders(args.narration, casterName, opponentName);
+  const genericTemplate = fallbackNarrationTemplates(tier)[0]!;
+  const cacheTemplate = args.memoryAware
+    ? genericTemplate
+    : toCacheNarrationTemplate(args.narration, casterName, opponentName);
   const narration = fillNarrationTemplate(
-    displayTemplate,
+    personalizedTemplate,
     casterName,
     opponentName,
   );
@@ -514,6 +517,8 @@ export const applyJudgement = internalMutation({
     fromCache: v.boolean(),
     /** Skip writing weak timeout/fallback results into the global cache. */
     cacheResult: v.optional(v.boolean()),
+    /** Personal-history narration: cache generic template only. */
+    memoryAware: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     return await applyJudgementCore(ctx, {
@@ -523,6 +528,7 @@ export const applyJudgement = internalMutation({
       narration: args.narration,
       fromCache: args.fromCache,
       cacheResult: args.cacheResult,
+      memoryAware: args.memoryAware === true,
     });
   },
 });

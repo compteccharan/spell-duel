@@ -1,8 +1,10 @@
 import type { MutationCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
-import { TIERS, type Tier, isTier } from "./tiers";
+import { internal } from "../_generated/api";
+import { TIERS, type Tier, isEpicPlus, isTier } from "./tiers";
 import { opponentId } from "./duel";
 import { rivalByKey } from "../ai/rivals";
+import { formatDuelMemory } from "./memoryText";
 
 function tierRank(tier: Tier | null | undefined): number {
   if (!tier || !isTier(tier)) return -1;
@@ -137,6 +139,11 @@ export async function applyDuelStatsOnce(
   const vsAi = duel.isVsAi === true;
 
   const players: Id<"players">[] = [duel.player1Id, duel.player2Id];
+  const memoryJobs: Array<{
+    playerId: Id<"players">;
+    content: string;
+  }> = [];
+
   for (const playerId of players) {
     const player = await ctx.db.get(playerId);
     if (!player) continue;
@@ -188,6 +195,21 @@ export async function applyDuelStatsOnce(
         bestCastDamage: best?.damage,
         endedAt,
       });
+
+      memoryJobs.push({
+        playerId,
+        content: formatDuelMemory({
+          result:
+            result === "win" ? "won" : result === "loss" ? "lost" : "draw",
+          opponentName,
+          endReason,
+          elements,
+          bestCastText: best?.text,
+          bestCastTier: best?.tier,
+          damageDealt: damage,
+          vsAi,
+        }),
+      });
       continue;
     }
 
@@ -234,9 +256,33 @@ export async function applyDuelStatsOnce(
       bestCastDamage: best?.damage,
       endedAt,
     });
+
+    memoryJobs.push({
+      playerId,
+      content: formatDuelMemory({
+        result: result === "win" ? "won" : result === "loss" ? "lost" : "draw",
+        opponentName,
+        endReason,
+        elements,
+        bestCastText: best?.text,
+        bestCastTier: best?.tier,
+        damageDealt: damage,
+        vsAi,
+      }),
+    });
   }
 
-  await ctx.db.patch(duelId, { statsAppliedAt: now });
+  await ctx.db.patch(duelId, { statsAppliedAt: now, memoryScheduledAt: now });
+
+  // Schedule Supermemory writes (Node action); failures never stall the duel.
+  for (const job of memoryJobs) {
+    await ctx.scheduler.runAfter(0, internal.memory.storePlayerMemory, {
+      playerId: job.playerId,
+      content: job.content,
+      documentId: `duel-${duelId}-player-${job.playerId}`,
+    });
+  }
+
   return { applied: true };
 }
 
@@ -273,4 +319,16 @@ export async function applyPracticeSpellStats(
     updatedAt: Date.now(),
     ...maybeUpgradeBest(player, cast),
   });
+
+  // Bounded: only notable (epic+) practice casts get a memory write.
+  if (tier && isEpicPlus(tier) && !player.isAi) {
+    await ctx.scheduler.runAfter(0, internal.memory.storePracticeMemory, {
+      playerId: player._id,
+      spellId: spell._id,
+      spellText: spell.text,
+      tier,
+      damage: spell.damage,
+      elements: spell.elements ?? [],
+    });
+  }
 }
