@@ -1,12 +1,16 @@
 /**
  * Instant spell damage — no AI, no network.
  *
+ * Clamp order: score → max 30 → subtract echo penalty → min 5.
+ *
  * Examples (optional recentSpells = prior casts by the same player):
  *   baseDamage("fire")                    → { damage: 6, repeated: false }
  *   baseDamage("fire ice bolt")           → { damage: 25, repeated: false }  // 3 elements + combo
  *   baseDamage("aaaaaaaaaaaaaaaaaaaa")    → { damage: 5, repeated: false }  // length only → min
  *   baseDamage("fire fire fire fire")     → { damage: 5, repeated: false }  // word-repeat penalty
  *   baseDamage("arcane shadow lightning fire ice") → { damage: 30, repeated: false } // max clamp
+ *   baseDamage("fire ice bolt shadow arcane", ["fire ice bolt shadow arcane"])
+ *                                         → { damage: 20, repeated: true }  // echo after max
  *   baseDamage("fire", ["fire"])          → { damage: 5, repeated: true }   // cross-cast echo
  *   baseDamage("fire!", ["fire"])         → { damage: 5, repeated: true }   // punctuation ignored
  */
@@ -94,7 +98,11 @@ export function baseDamage(
   const repeated = recentSpells.some((prior) => echoKey(prior) === key);
   const crossCastPenalty = repeated ? CROSS_CAST_PENALTY : 0;
 
-  const raw = elementDamage + combo + lengthDamage - wordPenalty - crossCastPenalty;
-  const damage = Math.max(MIN_DAMAGE, Math.min(MAX_DAMAGE, Math.round(raw)));
+  // Max-clamp first so echo still bites spells that already hit the ceiling.
+  const capped = Math.min(
+    MAX_DAMAGE,
+    Math.round(elementDamage + combo + lengthDamage - wordPenalty),
+  );
+  const damage = Math.max(MIN_DAMAGE, capped - crossCastPenalty);
   return { damage, repeated };
 }

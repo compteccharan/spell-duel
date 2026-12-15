@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { getGuestId, newMatchId, playerKey } from "./lib/guest";
 
@@ -93,8 +94,12 @@ export default function DuelScreen() {
 
       if (nextYou <= 0) setPhase("lost");
       setSpell("");
-    } catch {
-      setCastError(CAST_FIZZLE);
+    } catch (error) {
+      setCastError(
+        error instanceof ConvexError && typeof error.data === "string"
+          ? error.data
+          : CAST_FIZZLE,
+      );
     } finally {
       setBusy(false);
     }
@@ -151,6 +156,7 @@ export default function DuelScreen() {
           className="spell-input"
           type="text"
           autoComplete="off"
+          maxLength={200}
           placeholder="fire ice bolt…"
           value={spell}
           disabled={busy}
