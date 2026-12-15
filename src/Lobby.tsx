@@ -5,12 +5,16 @@ import { getGuestId, sanitizeClientName } from "./lib/guest";
 import { errorMessage } from "./lib/ui";
 import AuthBar from "./components/AuthBar";
 import MuteToggle from "./components/MuteToggle";
+import { ElementSigil } from "./assets-slots";
 import { playUiClick } from "./audio/sfx";
+
+type AiDifficulty = "apprentice" | "adept" | "archmage";
 
 type Props = {
   displayName: string;
   onDisplayNameChange: (name: string) => void;
   onPractice: () => void;
+  onAiDuel: (code: string) => void;
   onEnterRoom: (code: string) => void;
   onProfile: () => void;
 };
@@ -19,17 +23,19 @@ export default function Lobby({
   displayName,
   onDisplayNameChange,
   onPractice,
+  onAiDuel,
   onEnterRoom,
   onProfile,
 }: Props) {
   const createRoom = useMutation(api.rooms.createRoom);
   const joinRoom = useMutation(api.rooms.joinRoom);
+  const startAiDuel = useMutation(api.aiDuel.startAiDuel);
   const [guestId] = useState(() => getGuestId());
   const [joinCode, setJoinCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
 
-  /** Keep raw input while typing; sanitize on blur / submit only. */
   function commitDisplayName(): string {
     const next = sanitizeClientName(displayName) || displayName;
     if (next !== displayName) onDisplayNameChange(next);
@@ -74,16 +80,47 @@ export default function Lobby({
     }
   }
 
+  async function onStartAi(difficulty: AiDifficulty) {
+    playUiClick();
+    const name = commitDisplayName();
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await startAiDuel({
+        difficulty,
+        guestId,
+        displayName: name,
+      });
+      onAiDuel(result.code);
+    } catch (err) {
+      setError(errorMessage(err, "Could not start AI duel."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div className="duel-shell">
+    <div className="duel-shell lobby-shell">
       <MuteToggle />
       <header className="duel-header">
         <p className="brand">Spell Duel</p>
-        <p className="tagline">Practice alone, or challenge a rival by code.</p>
+        <p className="tagline">Practice, duel the AI, or challenge a rival.</p>
         <AuthBar onProfile={onProfile} />
       </header>
 
-      <div className="lobby-panel">
+      <div className="lobby-hero" aria-hidden>
+        <div
+          className="lobby-hero__arena"
+          style={{ backgroundImage: 'url("/art/scene/scene_flat.svg")' }}
+        />
+        <span
+          className="lobby-hero__rune"
+          style={{ backgroundImage: 'url("/art/fx/rune_circle_violet.svg")' }}
+        />
+        <ElementSigil element="arcane" medal glow className="lobby-hero__sigil" />
+      </div>
+
+      <div className="lobby-panel lobby-panel--wide">
         <label className="lobby-field">
           <span className="lobby-label">Display name</span>
           <input
@@ -100,52 +137,135 @@ export default function Lobby({
           />
         </label>
 
-        <button
-          type="button"
-          className="cast-btn lobby-btn"
-          disabled={busy}
-          onClick={() => {
-            playUiClick();
-            commitDisplayName();
-            onPractice();
-          }}
-        >
-          Practice
-        </button>
-        <p className="lobby-hint">Local duel vs the Training Dummy.</p>
-
-        <button
-          type="button"
-          className="cast-btn lobby-btn"
-          disabled={busy}
-          onClick={onCreate}
-        >
-          Create Room
-        </button>
-
-        <form className="cast-form lobby-join" onSubmit={onJoin}>
-          <label className="sr-only" htmlFor="join-code">
-            Room code
-          </label>
-          <input
-            id="join-code"
-            className="spell-input"
-            type="text"
-            autoComplete="off"
-            maxLength={5}
-            placeholder="CODE"
-            value={joinCode}
-            disabled={busy}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-          />
+        <div className="lobby-tiles">
           <button
-            type="submit"
-            className="cast-btn"
-            disabled={busy || joinCode.trim().length < 5}
+            type="button"
+            className="lobby-tile"
+            disabled={busy}
+            data-testid="mode-practice"
+            onClick={() => {
+              playUiClick();
+              commitDisplayName();
+              onPractice();
+            }}
           >
-            Join
+            <span
+              className="lobby-tile__art"
+              style={{
+                backgroundImage: 'url("/art/sprites/dummy_idle0.svg")',
+              }}
+            />
+            <span className="lobby-tile__title">Practice</span>
+            <span className="lobby-tile__hint">Train vs the Dummy</span>
           </button>
-        </form>
+
+          <button
+            type="button"
+            className="lobby-tile"
+            disabled={busy}
+            data-testid="mode-ai"
+            onClick={() => {
+              playUiClick();
+              setAiOpen((o) => !o);
+            }}
+          >
+            <span
+              className="lobby-tile__art"
+              style={{
+                backgroundImage: 'url("/art/sprites/rival_idle0.svg")',
+              }}
+            />
+            <span className="lobby-tile__title">Duel the AI</span>
+            <span className="lobby-tile__hint">A rival that thinks</span>
+          </button>
+
+          <button
+            type="button"
+            className="lobby-tile"
+            disabled={busy}
+            data-testid="mode-create"
+            onClick={onCreate}
+          >
+            <span
+              className="lobby-tile__art lobby-tile__art--sigil"
+              style={{
+                backgroundImage: 'url("/art/sigils/fire_medal.svg")',
+              }}
+            />
+            <span className="lobby-tile__title">Create Room</span>
+            <span className="lobby-tile__hint">Host a 1v1 duel</span>
+          </button>
+
+          <div className="lobby-tile lobby-tile--join">
+            <span
+              className="lobby-tile__art lobby-tile__art--sigil"
+              style={{
+                backgroundImage: 'url("/art/tiers/gem_rare.svg")',
+              }}
+            />
+            <span className="lobby-tile__title">Join</span>
+            <form className="lobby-tile__join" onSubmit={onJoin}>
+              <label className="sr-only" htmlFor="join-code">
+                Room code
+              </label>
+              <input
+                id="join-code"
+                className="spell-input"
+                type="text"
+                autoComplete="off"
+                maxLength={5}
+                placeholder="CODE"
+                value={joinCode}
+                disabled={busy}
+                data-testid="join-code"
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              />
+              <button
+                type="submit"
+                className="cast-btn"
+                disabled={busy || joinCode.trim().length < 5}
+                data-testid="mode-join"
+              >
+                Join
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {aiOpen ? (
+          <div className="ai-difficulty" role="group" aria-label="AI difficulty">
+            <p className="lobby-label">Choose difficulty</p>
+            <div className="ai-difficulty__row">
+              <button
+                type="button"
+                className="cast-btn lobby-btn"
+                disabled={busy}
+                data-testid="ai-difficulty-apprentice"
+                onClick={() => onStartAi("apprentice")}
+              >
+                Apprentice
+              </button>
+              <button
+                type="button"
+                className="cast-btn lobby-btn"
+                disabled={busy}
+                data-testid="ai-difficulty-adept"
+                onClick={() => onStartAi("adept")}
+              >
+                Adept
+              </button>
+              <button
+                type="button"
+                className="cast-btn lobby-btn"
+                disabled={busy}
+                data-testid="ai-difficulty-archmage"
+                onClick={() => onStartAi("archmage")}
+              >
+                Archmage
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {error ? (
           <p className="cast-error" role="alert">

@@ -17,6 +17,7 @@ import RuneCircle from "./components/RuneCircle";
 import ImpactFx from "./components/ImpactFx";
 import AnnouncerReveal from "./components/AnnouncerReveal";
 import AuthBar from "./components/AuthBar";
+import CompactPlayHeader from "./components/CompactPlayHeader";
 import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
@@ -343,11 +344,11 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <header className="duel-header">
-          <p className="brand">Spell Duel</p>
-          <p className="tagline">Entering room {code}…</p>
-          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
-        </header>
+        <CompactPlayHeader
+          subtitle={`Entering room ${code}…`}
+          onProfile={onProfile}
+          pendingRoomCode={code}
+        />
       </div>
     );
   }
@@ -356,11 +357,11 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <header className="duel-header">
-          <p className="brand">Spell Duel</p>
-          <p className="tagline">Room not found</p>
-          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
-        </header>
+        <CompactPlayHeader
+          subtitle="Room not found"
+          onProfile={onProfile}
+          pendingRoomCode={code}
+        />
         <div className="result-panel">
           <h1 className="result-title">Room not found</h1>
           <p className="result-sub">That code does not match an open room.</p>
@@ -473,27 +474,31 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <header className="duel-header">
-          <p className="brand">Spell Duel</p>
-          <p className="tagline">Waiting for a challenger…</p>
-          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
-        </header>
+        <CompactPlayHeader
+          subtitle="Waiting for a challenger…"
+          onProfile={onProfile}
+          pendingRoomCode={code}
+          actions={
+            <>
+              <button type="button" className="ghost-btn" onClick={onCopyLink}>
+                Copy link
+              </button>
+              <button type="button" className="ghost-btn" onClick={onBack}>
+                Leave
+              </button>
+            </>
+          }
+          below={
+            copyNote ? (
+              <p className="echo-hint" role="status">
+                {copyNote}
+              </p>
+            ) : null
+          }
+        />
         <div className="lobby-panel">
           <p className="room-code-display">{room.code}</p>
           <p className="lobby-hint">Share this code or the link below.</p>
-          <div className="lobby-actions">
-            <button type="button" className="cast-btn" onClick={onCopyLink}>
-              Copy link
-            </button>
-            <button type="button" className="ghost-btn" onClick={onBack}>
-              Leave
-            </button>
-          </div>
-          {copyNote ? (
-            <p className="echo-hint" role="status">
-              {copyNote}
-            </p>
-          ) : null}
         </div>
       </div>
     );
@@ -512,7 +517,7 @@ export default function RoomScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <div className="result-panel">
+        <div className="result-panel" data-testid="result-banner">
           <p className="brand">Spell Duel</p>
           <h1 className="result-title">{iWon ? "Victory" : "Defeat"}</h1>
           <p className="result-sub">
@@ -524,6 +529,7 @@ export default function RoomScreen({
             <button
               type="button"
               className="cast-btn"
+              data-testid="rematch-button"
               disabled={busy}
               onClick={onRematch}
             >
@@ -581,35 +587,40 @@ export default function RoomScreen({
     <div className={shellClass}>
       <MuteToggle />
       <div className="cast-particles" aria-hidden />
-      <header className="duel-header">
-        <p className="brand">Spell Duel</p>
-        <p className="tagline" data-testid="turn-label">
-          Room {room.code} · {turnLabel}
-          {!pending && !myTurn ? ` (${turnName})` : ""}
-        </p>
-        <TurnTimer
-          deadline={duel.turnDeadline ?? null}
-          paused={pending}
-          turnMs={room.turnMs}
-        />
-        <AuthBar
-          onProfile={onProfile}
-          pendingRoomCode={code}
-        />
-        <div className="lobby-actions header-actions">
-          <button type="button" className="ghost-btn" onClick={onCopyLink}>
-            Copy link
-          </button>
-          <button type="button" className="ghost-btn" onClick={onBack}>
-            Leave
-          </button>
-        </div>
-        {copyNote ? (
-          <p className="echo-hint" role="status">
-            {copyNote}
-          </p>
-        ) : null}
-      </header>
+      <CompactPlayHeader
+        subtitle={
+          <>
+            Room {room.code} · {turnLabel}
+            {!pending && !myTurn ? ` (${turnName})` : ""}
+          </>
+        }
+        onProfile={onProfile}
+        pendingRoomCode={code}
+        actions={
+          <>
+            <button type="button" className="ghost-btn" onClick={onCopyLink}>
+              Copy link
+            </button>
+            <button type="button" className="ghost-btn" onClick={onBack}>
+              Leave
+            </button>
+          </>
+        }
+        below={
+          <>
+            <TurnTimer
+              deadline={duel.turnDeadline ?? null}
+              paused={pending}
+              turnMs={room.turnMs}
+            />
+            {copyNote ? (
+              <p className="echo-hint" role="status">
+                {copyNote}
+              </p>
+            ) : null}
+          </>
+        }
+      />
 
       <div className="arena-layout">
         <div className="arena-row">

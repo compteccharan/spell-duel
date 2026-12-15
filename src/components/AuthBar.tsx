@@ -65,7 +65,7 @@ export default function AuthBar({
 
   function onSignOut() {
     playUiClick();
-    void signOut();
+    void signOut({ returnTo: window.location.origin });
   }
 
   return (

@@ -36,6 +36,7 @@ import {
   applyDuelStatsOnce,
   applyPracticeSpellStats,
 } from "./lib/stats";
+import { scheduleAiThinking } from "./lib/aiSchedule";
 
 const RATE_WINDOW_MS = 60_000;
 const GUEST_LLM_PER_MIN = 12;
@@ -462,11 +463,24 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     patch.endReason = "ko";
     patch.endedAt = now;
     patch.turnDeadline = undefined;
-    await ctx.db.patch(duel._id, patch);
+    await ctx.db.patch(duel._id, {
+      ...patch,
+      aiThinking: false,
+    });
     await applyDuelStatsOnce(ctx, duel._id);
   } else {
-    await ctx.db.patch(duel._id, patch);
-    await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    const foeIsAi = duel.isVsAi && foeId === duel.player2Id;
+    await ctx.db.patch(duel._id, {
+      ...patch,
+      aiThinking: foeIsAi ? true : false,
+      // Human turn gets a deadline; AI turn uses thinking + watchdog instead.
+      turnDeadline: foeIsAi ? undefined : undefined,
+    });
+    if (foeIsAi) {
+      await scheduleAiThinking(ctx, duel._id);
+    } else {
+      await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    }
   }
 
   return {
@@ -557,6 +571,10 @@ export const fizzleTurn = internalMutation({
       // Judgement in flight — timer resumes after apply.
       return { ok: false as const, reason: "pending" };
     }
+    // AI turns never use the player turn timer.
+    if (duel.isVsAi && duel.turnPlayerId === duel.player2Id) {
+      return { ok: false as const, reason: "ai-turn" };
+    }
 
     const caster = await ctx.db.get(duel.turnPlayerId);
     const name = caster?.displayName ?? "Wizard";
@@ -593,19 +611,27 @@ export const fizzleTurn = internalMutation({
         turnCounter: nextCounter,
         pendingCastId: undefined,
         consecutiveFizzles,
+        aiThinking: false,
       });
       const refreshed = await ctx.db.get(duel._id);
       if (refreshed) await abandonDuel(ctx, refreshed);
       return { ok: true as const, abandoned: true as const };
     }
 
+    const foeIsAi = duel.isVsAi && foeId === duel.player2Id;
     await ctx.db.patch(duel._id, {
       turnPlayerId: foeId,
       turnCounter: nextCounter,
       pendingCastId: undefined,
       consecutiveFizzles,
+      aiThinking: foeIsAi,
+      turnDeadline: undefined,
     });
-    await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    if (foeIsAi) {
+      await scheduleAiThinking(ctx, duel._id);
+    } else {
+      await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    }
     return { ok: true as const };
   },
 });

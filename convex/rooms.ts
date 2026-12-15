@@ -309,15 +309,21 @@ export const getRoom = query({
             player1Hp: duel.player1Hp,
             player2Hp: duel.player2Hp,
             turnPlayerId: duel.turnPlayerId,
-            turnDeadline: duel.pendingCastId
-              ? null
-              : (duel.turnDeadline ?? null),
+            turnDeadline:
+              duel.pendingCastId || duel.aiThinking
+                ? null
+                : (duel.turnDeadline ?? null),
             turnCounter: duel.turnCounter ?? 0,
             pendingCastId: duel.pendingCastId ?? null,
             winnerId: duel.winnerId ?? null,
             endReason: duel.endReason ?? null,
             startedAt: duel.startedAt,
             endedAt: duel.endedAt ?? null,
+            isVsAi: duel.isVsAi === true,
+            aiDifficulty: duel.aiDifficulty ?? null,
+            aiRivalKey: duel.aiRivalKey ?? null,
+            aiThinking: duel.aiThinking === true,
+            aiTaunt: duel.aiTaunt ?? null,
           }
         : null,
       lastCast,

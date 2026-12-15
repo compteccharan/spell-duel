@@ -21,6 +21,8 @@ export function newPlayerDefaults() {
     updatedAt: now,
     wins: 0,
     losses: 0,
+    aiWins: 0,
+    aiLosses: 0,
     matchesPlayed: 0,
     totalDamage: 0,
     practiceCasts: 0,

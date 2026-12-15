@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@workos-inc/authkit-react";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
+import AiDuelScreen from "./AiDuelScreen";
 import DuelScreen from "./DuelScreen";
 import Lobby from "./Lobby";
 import ProfileScreen from "./ProfileScreen";
@@ -18,6 +19,7 @@ import { unlockAudio } from "./audio/sfx";
 type PlayScreen =
   | { kind: "lobby" }
   | { kind: "practice" }
+  | { kind: "ai"; code: string }
   | { kind: "room"; code: string };
 
 type Screen =
@@ -179,7 +181,9 @@ export default function App() {
   }, []);
 
   const playScreens =
-    screen.kind === "room" || screen.kind === "practice";
+    screen.kind === "room" ||
+    screen.kind === "practice" ||
+    screen.kind === "ai";
   const preparingAccount = playScreens && !accountReady;
 
   let body: ReactNode;
@@ -211,7 +215,9 @@ export default function App() {
             ? "Back to room"
             : back.kind === "practice"
               ? "Back to practice"
-              : "Back to lobby"
+              : back.kind === "ai"
+                ? "Back to AI duel"
+                : "Back to lobby"
         }
       />
     );
@@ -222,6 +228,20 @@ export default function App() {
         onBack={() => setScreen({ kind: "lobby" })}
         onProfile={() =>
           setScreen({ kind: "profile", returnTo: { kind: "practice" } })
+        }
+      />
+    );
+  } else if (screen.kind === "ai") {
+    body = (
+      <AiDuelScreen
+        code={screen.code}
+        displayName={displayName}
+        onLeave={() => setScreen({ kind: "lobby" })}
+        onProfile={() =>
+          setScreen({
+            kind: "profile",
+            returnTo: { kind: "ai", code: screen.code },
+          })
         }
       />
     );
@@ -246,6 +266,7 @@ export default function App() {
         displayName={displayName}
         onDisplayNameChange={onDisplayNameChange}
         onPractice={() => setScreen({ kind: "practice" })}
+        onAiDuel={(code) => setScreen({ kind: "ai", code })}
         onEnterRoom={(code) => setScreen({ kind: "room", code })}
         onProfile={() =>
           setScreen({ kind: "profile", returnTo: { kind: "lobby" } })

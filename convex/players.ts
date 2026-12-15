@@ -429,6 +429,8 @@ async function reassignGuestHistory(
   await ctx.db.patch(accountId, {
     wins: (account.wins ?? 0) + (guest.wins ?? 0),
     losses: (account.losses ?? 0) + (guest.losses ?? 0),
+    aiWins: (account.aiWins ?? 0) + (guest.aiWins ?? 0),
+    aiLosses: (account.aiLosses ?? 0) + (guest.aiLosses ?? 0),
     matchesPlayed:
       (account.matchesPlayed ?? 0) + (guest.matchesPlayed ?? 0),
     totalDamage: (account.totalDamage ?? 0) + (guest.totalDamage ?? 0),
@@ -475,6 +477,9 @@ export const getProfile = query({
       .order("desc")
       .take(10);
 
+    const aiWins = player.aiWins ?? 0;
+    const aiLosses = player.aiLosses ?? 0;
+
     return {
       playerId: player._id,
       displayName: player.displayName,
@@ -483,6 +488,8 @@ export const getProfile = query({
       wins,
       losses,
       winRate: winRate(wins, losses),
+      aiWins,
+      aiLosses,
       matchesPlayed: player.matchesPlayed ?? 0,
       totalDamage: player.totalDamage ?? 0,
       practiceCasts: player.practiceCasts ?? 0,

@@ -128,3 +128,38 @@ export function baseDamage(
 }
 
 export { CROSS_CAST_PENALTY, MIN_DAMAGE, MAX_DAMAGE };
+
+/** Local fallback spells when the AI rival model fails (by difficulty). */
+export const FALLBACK_SPELLS_BY_DIFFICULTY = {
+  apprentice: [
+    "ember spark",
+    "moss thorn",
+    "chill breeze",
+    "tiny flame",
+    "root poke",
+  ],
+  adept: [
+    "fire ice bolt",
+    "tide ward shock",
+    "shadow vine lash",
+    "arcane frost dart",
+    "storm pebble crush",
+  ],
+  archmage: [
+    "water flood quench inferno",
+    "earth quake ground lightning",
+    "holy radiant shadow purge",
+    "arcane void frost nova",
+    "nature bloom fire counter",
+  ],
+} as const;
+
+export type FallbackDifficulty = keyof typeof FALLBACK_SPELLS_BY_DIFFICULTY;
+
+export function pickFallbackSpell(
+  difficulty: FallbackDifficulty,
+  rng: () => number = Math.random,
+): string {
+  const list = FALLBACK_SPELLS_BY_DIFFICULTY[difficulty];
+  return list[Math.floor(rng() * list.length)]!;
+}
