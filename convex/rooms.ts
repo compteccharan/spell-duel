@@ -12,15 +12,19 @@ import {
   statsForPlayer,
   type PlayerStats,
 } from "./lib/duel";
-import { isValidRoomCode, makeRoomCode } from "./lib/roomCode";
+import { isValidRoomCode } from "./lib/roomCode";
 import {
   ensureActorPlayer,
   rateLimitKeyForPlayer,
   resolveActor,
 } from "./lib/identity";
-import { applyDuelStatsOnce } from "./lib/stats";
-
-const MAX_CODE_ATTEMPTS = 12;
+import {
+  allocateRoomCode,
+  closeRoom,
+  forfeitActiveDuel,
+  startActiveDuel,
+} from "./lib/roomDuel";
+import { isAiDifficulty, type AiDifficulty } from "./ai/rivals";
 
 /*
  * Turn model: ALTERNATING — host first on the opening duel; rematch goes first
@@ -43,7 +47,7 @@ async function roomByCode(ctx: QueryCtx | MutationCtx, code: string) {
     .unique();
 }
 
-async function startDuel(
+async function startPvpDuel(
   ctx: MutationCtx,
   room: Doc<"rooms">,
   turnPlayerId: Id<"players">,
@@ -51,31 +55,13 @@ async function startDuel(
   if (!room.challengerPlayerId) {
     throw new ConvexError("Room is not ready.");
   }
-  const now = Date.now();
-  const turnCounter = 0;
-  const turnDeadline = now + TURN_MS;
-  const duelId = await ctx.db.insert("duels", {
-    roomId: room._id,
+  return await startActiveDuel(ctx, {
+    room,
     player1Id: room.hostPlayerId,
     player2Id: room.challengerPlayerId,
-    isVsAi: false,
-    status: "active",
-    player1Hp: START_HP,
-    player2Hp: START_HP,
     turnPlayerId,
-    turnCounter,
-    turnDeadline,
-    startedAt: now,
+    isVsAi: false,
   });
-  await ctx.db.patch(room._id, {
-    status: "ready",
-    activeDuelId: duelId,
-  });
-  await ctx.scheduler.runAfter(TURN_MS, internal.judgement.fizzleTurn, {
-    duelId,
-    turnCounter,
-  });
-  return duelId;
 }
 
 /** Loser goes first. Abandoned rooms stay closed, so rematch always has a winner. */
@@ -97,24 +83,14 @@ export const createRoom = mutation({
       { explicit: true },
     );
 
-    for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
-      const code = makeRoomCode((max) => Math.floor(Math.random() * max));
-      const collision = await ctx.db
-        .query("rooms")
-        .withIndex("by_code", (q) => q.eq("code", code))
-        .unique();
-      if (collision) continue;
-
-      await ctx.db.insert("rooms", {
-        code,
-        hostPlayerId,
-        status: "waiting",
-        createdAt: Date.now(),
-      });
-      return { code };
-    }
-
-    throw new ConvexError("Could not allocate a room code. Try again.");
+    const code = await allocateRoomCode(ctx);
+    await ctx.db.insert("rooms", {
+      code,
+      hostPlayerId,
+      status: "waiting",
+      createdAt: Date.now(),
+    });
+    return { code };
   },
 });
 
@@ -178,7 +154,7 @@ export const joinRoom = mutation({
     await ctx.db.patch(room._id, { challengerPlayerId: playerId });
     const readyRoom: Doc<"rooms"> = { ...room, challengerPlayerId: playerId };
     // Host goes first on the opening duel.
-    await startDuel(ctx, readyRoom, room.hostPlayerId);
+    await startPvpDuel(ctx, readyRoom, room.hostPlayerId);
 
     return { code: room.code, role: "challenger" as const };
   },
@@ -309,15 +285,21 @@ export const getRoom = query({
             player1Hp: duel.player1Hp,
             player2Hp: duel.player2Hp,
             turnPlayerId: duel.turnPlayerId,
-            turnDeadline: duel.pendingCastId
-              ? null
-              : (duel.turnDeadline ?? null),
+            turnDeadline:
+              duel.pendingCastId || duel.aiThinking
+                ? null
+                : (duel.turnDeadline ?? null),
             turnCounter: duel.turnCounter ?? 0,
             pendingCastId: duel.pendingCastId ?? null,
             winnerId: duel.winnerId ?? null,
             endReason: duel.endReason ?? null,
             startedAt: duel.startedAt,
             endedAt: duel.endedAt ?? null,
+            isVsAi: duel.isVsAi === true,
+            aiDifficulty: duel.aiDifficulty ?? null,
+            aiRivalKey: duel.aiRivalKey ?? null,
+            aiThinking: duel.aiThinking === true,
+            aiTaunt: duel.aiTaunt ?? null,
           }
         : null,
       lastCast,
@@ -444,6 +426,7 @@ export const castInRoom = mutation({
 /**
  * Start a fresh duel in the same room. Idempotent: if an active duel already
  * exists, return it so double-clicks do not spawn two duels.
+ * AI rooms rematch as vs-AI (same difficulty/rival) — never as fake PvP.
  */
 export const rematch = mutation({
   args: {
@@ -471,6 +454,11 @@ export const rematch = mutation({
       throw new ConvexError("You are not in this room.");
     }
 
+    const challenger = await ctx.db.get(room.challengerPlayerId);
+    let isAiRoom = challenger?.isAi === true;
+    let difficulty: AiDifficulty = "adept";
+    let rivalKey = challenger?.aiRivalKey ?? "sylvara";
+
     // Opening rematch without a prior duel: host first (same as join).
     let turnPlayerId: Id<"players"> = room.hostPlayerId;
     if (room.activeDuelId) {
@@ -479,11 +467,32 @@ export const rematch = mutation({
         return { duelId: current._id, reused: true as const };
       }
       if (current) {
+        if (current.isVsAi) isAiRoom = true;
+        if (current.aiDifficulty && isAiDifficulty(current.aiDifficulty)) {
+          difficulty = current.aiDifficulty;
+        }
+        if (current.aiRivalKey) rivalKey = current.aiRivalKey;
         turnPlayerId = rematchFirstPlayer(current);
       }
     }
 
-    const duelId = await startDuel(ctx, room, turnPlayerId);
+    if (isAiRoom) {
+      if (room.hostPlayerId !== player._id) {
+        throw new ConvexError("You are not in this duel.");
+      }
+      const duelId = await startActiveDuel(ctx, {
+        room,
+        player1Id: room.hostPlayerId,
+        player2Id: room.challengerPlayerId,
+        turnPlayerId,
+        isVsAi: true,
+        aiDifficulty: difficulty,
+        aiRivalKey: rivalKey,
+      });
+      return { duelId, reused: false as const };
+    }
+
+    const duelId = await startPvpDuel(ctx, room, turnPlayerId);
     return { duelId, reused: false as const };
   },
 });
@@ -515,23 +524,12 @@ export const leaveRoom = mutation({
       if (duel && duel.status === "active") {
         const winnerId = isHost ? room.challengerPlayerId : room.hostPlayerId;
         if (winnerId) {
-          await ctx.db.patch(duel._id, {
-            status: "finished",
-            winnerId,
-            endReason: "forfeit",
-            endedAt: Date.now(),
-            pendingCastId: undefined,
-            turnDeadline: undefined,
-          });
-          await applyDuelStatsOnce(ctx, duel._id);
+          await forfeitActiveDuel(ctx, duel, winnerId);
         }
       }
     }
 
-    await ctx.db.patch(room._id, {
-      status: "closed",
-      closedByPlayerId: player._id,
-    });
+    await closeRoom(ctx, room, player._id);
     return { ok: true as const };
   },
 });

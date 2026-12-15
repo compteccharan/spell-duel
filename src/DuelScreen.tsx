@@ -15,7 +15,7 @@ import ArenaScene from "./components/ArenaScene";
 import RuneCircle from "./components/RuneCircle";
 import ImpactFx from "./components/ImpactFx";
 import AnnouncerReveal from "./components/AnnouncerReveal";
-import AuthBar from "./components/AuthBar";
+import CompactPlayHeader from "./components/CompactPlayHeader";
 import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
@@ -260,7 +260,7 @@ export default function DuelScreen({
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <div className="result-panel">
+        <div className="result-panel" data-testid="result-banner">
           <p className="brand">Spell Duel</p>
           <h1 className="result-title">
             {phase === "won" ? "Victory" : "Defeat"}
@@ -271,7 +271,12 @@ export default function DuelScreen({
               : "The Dummy lands the last blow."}
           </p>
           <div className="lobby-actions">
-            <button type="button" className="cast-btn" onClick={rematch}>
+            <button
+              type="button"
+              className="cast-btn"
+              data-testid="rematch-button"
+              onClick={rematch}
+            >
               Rematch
             </button>
             {onBack ? (
@@ -319,28 +324,31 @@ export default function DuelScreen({
     <div className={shellClass}>
       <MuteToggle />
       <div className="cast-particles" aria-hidden />
-      <header className="duel-header">
-        <p className="brand">Spell Duel</p>
-        <p className="tagline" data-testid="turn-label">
-          Practice ·{" "}
-          {judging || pendingSpellId
-            ? "Judging spell..."
-            : "Type a spell. Cast. Survive."}
-        </p>
-        <AuthBar onProfile={onProfile} />
-        {onBack ? (
-          <button
-            type="button"
-            className="ghost-btn header-back"
-            onClick={() => {
-              playUiClick();
-              onBack();
-            }}
-          >
-            Lobby
-          </button>
-        ) : null}
-      </header>
+      <CompactPlayHeader
+        subtitle={
+          <>
+            Practice ·{" "}
+            {judging || pendingSpellId
+              ? "Judging spell..."
+              : "Type a spell. Cast. Survive."}
+          </>
+        }
+        onProfile={onProfile}
+        actions={
+          onBack ? (
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => {
+                playUiClick();
+                onBack();
+              }}
+            >
+              Lobby
+            </button>
+          ) : null
+        }
+      />
 
       <ArenaScene flash={flash} shake={shake}>
         <RuneCircle

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@workos-inc/authkit-react";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
+import AiDuelScreen from "./AiDuelScreen";
 import DuelScreen from "./DuelScreen";
 import Lobby from "./Lobby";
 import ProfileScreen from "./ProfileScreen";
@@ -18,6 +19,7 @@ import { unlockAudio } from "./audio/sfx";
 type PlayScreen =
   | { kind: "lobby" }
   | { kind: "practice" }
+  | { kind: "ai"; code: string }
   | { kind: "room"; code: string };
 
 type Screen =
@@ -25,16 +27,26 @@ type Screen =
   | { kind: "profile"; returnTo: PlayScreen }
   | { kind: "callback" };
 
-function readRoomFromUrl(): string | null {
-  const code = new URLSearchParams(window.location.search).get("room");
+function readRoomFromUrl(): { code: string; mode: "room" | "ai" } | null {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get("room");
   if (!code) return null;
-  return code.trim().toUpperCase();
+  return {
+    code: code.trim().toUpperCase(),
+    mode: params.get("mode") === "ai" ? "ai" : "room",
+  };
 }
 
-function setRoomInUrl(code: string | null) {
+function setRoomInUrl(code: string | null, mode: "room" | "ai" = "room") {
   const url = new URL(window.location.href);
-  if (code) url.searchParams.set("room", code);
-  else url.searchParams.delete("room");
+  if (code) {
+    url.searchParams.set("room", code);
+    if (mode === "ai") url.searchParams.set("mode", "ai");
+    else url.searchParams.delete("mode");
+  } else {
+    url.searchParams.delete("room");
+    url.searchParams.delete("mode");
+  }
   // Keep path clean after AuthKit /callback.
   if (url.pathname === "/callback") url.pathname = "/";
   window.history.replaceState({}, "", url.toString());
@@ -44,8 +56,11 @@ function initialScreen(): Screen {
   if (window.location.pathname === "/callback") {
     return { kind: "callback" };
   }
-  const code = readRoomFromUrl();
-  return code ? { kind: "room", code } : { kind: "lobby" };
+  const pending = readRoomFromUrl();
+  if (!pending) return { kind: "lobby" };
+  return pending.mode === "ai"
+    ? { kind: "ai", code: pending.code }
+    : { kind: "room", code: pending.code };
 }
 
 /**
@@ -144,27 +159,36 @@ export default function App() {
     setDisplayName(profile.displayName);
   }, [isAuthenticated, nameEdited, profile?.displayName, displayName]);
 
-  // After AuthKit finishes /callback, restore lobby or pending room.
-  // Room restore still waits for accountReady before RoomScreen mounts.
+  // After AuthKit finishes /callback, restore lobby, PvP room, or AI duel.
+  // Play-screen restore still waits for accountReady before mounting.
   useEffect(() => {
     if (screen.kind !== "callback") return;
     if (isLoading) return;
     const pending = takePendingRoom() || readRoomFromUrl();
     if (pending) {
-      setScreen({ kind: "room", code: pending });
+      setScreen(
+        pending.mode === "ai"
+          ? { kind: "ai", code: pending.code }
+          : { kind: "room", code: pending.code },
+      );
+      setRoomInUrl(pending.code, pending.mode);
     } else {
       setScreen({ kind: "lobby" });
+      setRoomInUrl(null);
     }
-    setRoomInUrl(pending);
   }, [screen.kind, isLoading, user]);
 
   useEffect(() => {
-    if (screen.kind === "room") setRoomInUrl(screen.code);
+    if (screen.kind === "room") setRoomInUrl(screen.code, "room");
+    else if (screen.kind === "ai") setRoomInUrl(screen.code, "ai");
     else if (
       screen.kind === "profile" &&
-      screen.returnTo.kind === "room"
+      (screen.returnTo.kind === "room" || screen.returnTo.kind === "ai")
     ) {
-      setRoomInUrl(screen.returnTo.code);
+      setRoomInUrl(
+        screen.returnTo.code,
+        screen.returnTo.kind === "ai" ? "ai" : "room",
+      );
     } else if (screen.kind !== "callback") setRoomInUrl(null);
   }, [screen]);
 
@@ -179,7 +203,9 @@ export default function App() {
   }, []);
 
   const playScreens =
-    screen.kind === "room" || screen.kind === "practice";
+    screen.kind === "room" ||
+    screen.kind === "practice" ||
+    screen.kind === "ai";
   const preparingAccount = playScreens && !accountReady;
 
   let body: ReactNode;
@@ -211,7 +237,9 @@ export default function App() {
             ? "Back to room"
             : back.kind === "practice"
               ? "Back to practice"
-              : "Back to lobby"
+              : back.kind === "ai"
+                ? "Back to AI duel"
+                : "Back to lobby"
         }
       />
     );
@@ -222,6 +250,19 @@ export default function App() {
         onBack={() => setScreen({ kind: "lobby" })}
         onProfile={() =>
           setScreen({ kind: "profile", returnTo: { kind: "practice" } })
+        }
+      />
+    );
+  } else if (screen.kind === "ai") {
+    body = (
+      <AiDuelScreen
+        code={screen.code}
+        onLeave={() => setScreen({ kind: "lobby" })}
+        onProfile={() =>
+          setScreen({
+            kind: "profile",
+            returnTo: { kind: "ai", code: screen.code },
+          })
         }
       />
     );
@@ -246,6 +287,7 @@ export default function App() {
         displayName={displayName}
         onDisplayNameChange={onDisplayNameChange}
         onPractice={() => setScreen({ kind: "practice" })}
+        onAiDuel={(code) => setScreen({ kind: "ai", code })}
         onEnterRoom={(code) => setScreen({ kind: "room", code })}
         onProfile={() =>
           setScreen({ kind: "profile", returnTo: { kind: "lobby" } })

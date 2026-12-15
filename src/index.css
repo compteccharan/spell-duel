@@ -1150,3 +1150,207 @@ body {
     animation: none !important;
   }
 }
+
+/* ---- session 7: lobby tiles + compact play header + AI duel ---- */
+
+.play-header {
+  width: min(960px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-inline: 3.4rem;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.brand--compact {
+  font-size: clamp(1.6rem, 4vw, 2.2rem);
+}
+
+.play-header__sub {
+  margin: 0.15rem 0 0;
+  color: var(--parchment-dim);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.play-header__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.play-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+}
+
+.lobby-panel--wide {
+  width: min(720px, 100%);
+}
+
+.lobby-hero {
+  position: relative;
+  width: min(720px, 100%);
+  height: clamp(88px, 18vw, 140px);
+  margin: 0.25rem 0 0.75rem;
+  border: 1px solid #0006;
+  overflow: hidden;
+  image-rendering: pixelated;
+}
+
+.lobby-hero__arena {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: saturate(0.9) brightness(0.85);
+}
+
+.lobby-hero__rune {
+  position: absolute;
+  left: 50%;
+  top: 55%;
+  width: 72px;
+  height: 72px;
+  transform: translate(-50%, -50%);
+  background-size: contain;
+  background-repeat: no-repeat;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.lobby-hero__sigil {
+  position: absolute;
+  right: 1rem;
+  bottom: 0.6rem;
+  zoom: 1.15;
+}
+
+.lobby-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.lobby-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.85rem 0.65rem 0.9rem;
+  text-align: center;
+  color: var(--parchment);
+  background:
+    linear-gradient(180deg, #1a2430ee, #0d141cee),
+    radial-gradient(circle at 50% 0%, #3a2a18aa, transparent 60%);
+  border: 1px solid var(--steel);
+  cursor: pointer;
+  font: inherit;
+  min-width: 0;
+}
+
+.lobby-tile:hover:not(:disabled) {
+  border-color: var(--ember);
+}
+
+.lobby-tile:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lobby-tile__art {
+  width: 64px;
+  height: 64px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  image-rendering: pixelated;
+}
+
+.lobby-tile__art--sigil {
+  width: 48px;
+  height: 48px;
+}
+
+.lobby-tile__title {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lobby-tile__hint {
+  font-size: 0.8rem;
+  color: var(--parchment-dim);
+}
+
+.lobby-tile--join {
+  cursor: default;
+}
+
+.lobby-tile__join {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  width: 100%;
+  justify-content: center;
+}
+
+.lobby-tile__join .spell-input {
+  flex: 1 1 5.5rem;
+  min-width: 0;
+  max-width: 8rem;
+  text-align: center;
+}
+
+.ai-difficulty {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.ai-difficulty__row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.ai-thinking,
+.ai-taunt {
+  margin: 0.25rem auto 0;
+  max-width: 40ch;
+  font-size: 0.95rem;
+  color: var(--parchment);
+  text-shadow: 0 1px 0 #000a;
+}
+
+.ai-thinking {
+  color: var(--ember);
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+.ai-taunt {
+  font-style: italic;
+  color: var(--parchment-dim);
+}
+
+@media (max-width: 560px) {
+  .lobby-tiles {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-difficulty__row {
+    grid-template-columns: 1fr;
+  }
+
+  .play-header {
+    padding-inline: 2.8rem 0.75rem;
+  }
+}

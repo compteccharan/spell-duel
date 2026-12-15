@@ -10,6 +10,7 @@ import {
   playerByGuest,
   resolveActor,
 } from "./lib/identity";
+import { isReservedAiGuestId } from "./ai/rivals";
 import { isSpellElement } from "./lib/elements";
 import { sanitizeDisplayName } from "./lib/names";
 import { isBetterSpell } from "./lib/stats";
@@ -101,6 +102,9 @@ export const mergeGuest = mutation({
     if (!guestId || guestId.length > 80) {
       throw new ConvexError("Invalid guest id.");
     }
+    if (isReservedAiGuestId(guestId)) {
+      throw new ConvexError("Cannot merge an AI rival seat.");
+    }
 
     let account = await playerByAuth(ctx);
     if (!account) {
@@ -121,6 +125,15 @@ export const mergeGuest = mutation({
     const priorClaim = await guestMergeClaim(ctx, guestId);
     const alreadyClaimedByUs = priorClaim?.accountId === account._id;
 
+    // Raw lookup so isAi seats are rejected even if playerByGuest filters them.
+    const guestRow = await ctx.db
+      .query("players")
+      .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
+      .unique();
+    if (guestRow?.isAi) {
+      throw new ConvexError("Cannot merge an AI rival seat.");
+    }
+    // playerByGuest already returns null for AI / reserved ids.
     const guest = await playerByGuest(ctx, guestId);
 
     // Same guestId was merged into this account earlier, but a guest row was
@@ -429,6 +442,8 @@ async function reassignGuestHistory(
   await ctx.db.patch(accountId, {
     wins: (account.wins ?? 0) + (guest.wins ?? 0),
     losses: (account.losses ?? 0) + (guest.losses ?? 0),
+    aiWins: (account.aiWins ?? 0) + (guest.aiWins ?? 0),
+    aiLosses: (account.aiLosses ?? 0) + (guest.aiLosses ?? 0),
     matchesPlayed:
       (account.matchesPlayed ?? 0) + (guest.matchesPlayed ?? 0),
     totalDamage: (account.totalDamage ?? 0) + (guest.totalDamage ?? 0),
@@ -475,6 +490,9 @@ export const getProfile = query({
       .order("desc")
       .take(10);
 
+    const aiWins = player.aiWins ?? 0;
+    const aiLosses = player.aiLosses ?? 0;
+
     return {
       playerId: player._id,
       displayName: player.displayName,
@@ -483,6 +501,8 @@ export const getProfile = query({
       wins,
       losses,
       winRate: winRate(wins, losses),
+      aiWins,
+      aiLosses,
       matchesPlayed: player.matchesPlayed ?? 0,
       totalDamage: player.totalDamage ?? 0,
       practiceCasts: player.practiceCasts ?? 0,

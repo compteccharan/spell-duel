@@ -36,6 +36,7 @@ import {
   applyDuelStatsOnce,
   applyPracticeSpellStats,
 } from "./lib/stats";
+import { scheduleAiThinking } from "./lib/aiSchedule";
 
 const RATE_WINDOW_MS = 60_000;
 const GUEST_LLM_PER_MIN = 12;
@@ -102,16 +103,21 @@ export const getCastContext = internalQuery({
     let casterName = spell.casterName?.trim() || "Wizard";
     let guestId = spell.guestId ?? null;
     let rateLimitKey = spell.rateLimitKey ?? null;
+    let isAiCaster = false;
     if (spell.playerId) {
       const player = await ctx.db.get(spell.playerId);
       if (player) {
         casterName = player.displayName;
-        guestId = guestId ?? player.guestId ?? null;
-        rateLimitKey =
-          rateLimitKey ??
-          player.workosUserId ??
-          player.guestId ??
-          null;
+        isAiCaster = player.isAi === true;
+        // AI seats have no guestId; keep spell.rateLimitKey (human accounting).
+        if (!isAiCaster) {
+          guestId = guestId ?? player.guestId ?? null;
+          rateLimitKey =
+            rateLimitKey ??
+            player.workosUserId ??
+            player.guestId ??
+            null;
+        }
       }
     }
 
@@ -141,6 +147,10 @@ export const getCastContext = internalQuery({
       guestId,
       /** Prefer WorkOS subject, else guestId, for LLM budget buckets. */
       rateLimitKey: rateLimitKey ?? guestId,
+      /** AI casts already consumed human budget in runAiTurn — skip second charge. */
+      isAiCaster,
+      /** Budget decision preserved from runAiTurn for AI casters. */
+      allowLlm: spell.allowLlm === true,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
       duelId: spell.duelId ?? null,
@@ -462,11 +472,24 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     patch.endReason = "ko";
     patch.endedAt = now;
     patch.turnDeadline = undefined;
-    await ctx.db.patch(duel._id, patch);
+    await ctx.db.patch(duel._id, {
+      ...patch,
+      aiThinking: false,
+    });
     await applyDuelStatsOnce(ctx, duel._id);
   } else {
-    await ctx.db.patch(duel._id, patch);
-    await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    const foeIsAi = duel.isVsAi && foeId === duel.player2Id;
+    // Deadline / aiThinking are set by scheduleTurnDeadline / scheduleAiThinking.
+    await ctx.db.patch(duel._id, {
+      ...patch,
+      turnDeadline: undefined,
+      aiThinking: false,
+    });
+    if (foeIsAi) {
+      await scheduleAiThinking(ctx, duel._id, nextCounter);
+    } else {
+      await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    }
   }
 
   return {
@@ -557,6 +580,10 @@ export const fizzleTurn = internalMutation({
       // Judgement in flight — timer resumes after apply.
       return { ok: false as const, reason: "pending" };
     }
+    // AI turns never use the player turn timer.
+    if (duel.isVsAi && duel.turnPlayerId === duel.player2Id) {
+      return { ok: false as const, reason: "ai-turn" };
+    }
 
     const caster = await ctx.db.get(duel.turnPlayerId);
     const name = caster?.displayName ?? "Wizard";
@@ -593,19 +620,27 @@ export const fizzleTurn = internalMutation({
         turnCounter: nextCounter,
         pendingCastId: undefined,
         consecutiveFizzles,
+        aiThinking: false,
       });
       const refreshed = await ctx.db.get(duel._id);
       if (refreshed) await abandonDuel(ctx, refreshed);
       return { ok: true as const, abandoned: true as const };
     }
 
+    const foeIsAi = duel.isVsAi && foeId === duel.player2Id;
     await ctx.db.patch(duel._id, {
       turnPlayerId: foeId,
       turnCounter: nextCounter,
       pendingCastId: undefined,
       consecutiveFizzles,
+      aiThinking: false,
+      turnDeadline: undefined,
     });
-    await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    if (foeIsAi) {
+      await scheduleAiThinking(ctx, duel._id, nextCounter);
+    } else {
+      await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+    }
     return { ok: true as const };
   },
 });

@@ -22,13 +22,11 @@ import {
   tierFromBaseDamage,
 } from "./lib/tiers";
 import { baseDamage, cacheKey } from "./lib/scoring";
+import { MODEL_ID, GENAI_MODEL, withTimeout } from "./ai/model";
 
 /** Overall wall-clock budget for Mastra + GenAI before local fallback. */
 const JUDGE_BUDGET_MS = 8_000;
 const MIN_ENGINE_MS = 400;
-/** Prefer Flash-Lite; 2.5 is closed to new keys — use 3.5 (Mastra-routed). */
-const MODEL_ID = "google/gemini-3.5-flash-lite";
-const GENAI_MODEL = "gemini-3.5-flash-lite";
 
 const judgementSchema = z.object({
   tier: z.enum(TIERS),
@@ -119,26 +117,6 @@ function fallbackJudgement(
     multiplier: 0.45,
     narration: fallbackNarration(tier, casterName, opponentName),
   };
-}
-
-async function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("judge-timeout")),
-          ms,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 async function judgeWithMastra(
@@ -293,6 +271,8 @@ export const judgeCast = internalAction({
       opponentName: string;
       guestId: string | null;
       rateLimitKey: string | null;
+      isAiCaster: boolean;
+      allowLlm: boolean;
       normalizedKey: string;
       baseDamage: number;
       duelId: string | null;
@@ -332,15 +312,23 @@ export const judgeCast = internalAction({
         ),
       };
     } else {
-      const budget = await ctx.runMutation(internal.judgement.consumeLlmBudget, {
-        guestId: cast.guestId ?? undefined,
-        rateLimitKey: cast.rateLimitKey ?? undefined,
-      });
+      // AI casts: preserve runAiTurn budget (no second charge, no LLM if denied).
+      let allowLlm = cast.isAiCaster ? cast.allowLlm : true;
+      if (!cast.isAiCaster) {
+        const budget = await ctx.runMutation(
+          internal.judgement.consumeLlmBudget,
+          {
+            guestId: cast.guestId ?? undefined,
+            rateLimitKey: cast.rateLimitKey ?? undefined,
+          },
+        );
+        allowLlm = budget.allowLlm;
+      }
       const result = await runJudge(
         cast.text,
         cast.casterName,
         cast.baseDamage,
-        budget.allowLlm,
+        allowLlm,
         opponentName,
       );
       judgement = result.judgement;

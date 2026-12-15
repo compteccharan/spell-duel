@@ -93,6 +93,12 @@ export default function ProfileScreen({
                 {profile.winRate}%
               </strong>
             </li>
+            <li data-testid="profile-ai-record">
+              vs AI{" "}
+              <strong>
+                {profile.aiWins}–{profile.aiLosses}
+              </strong>
+            </li>
             <li>
               Matches <strong>{profile.matchesPlayed}</strong>
             </li>

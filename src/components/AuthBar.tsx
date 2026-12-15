@@ -6,6 +6,7 @@ import {
   getGuestId,
   peekPendingRoom,
   savePendingRoom,
+  type PendingPlayMode,
 } from "../lib/guest";
 import { playUiClick } from "../audio/sfx";
 
@@ -13,6 +14,8 @@ type Props = {
   onProfile?: () => void;
   /** Current room code to restore after AuthKit redirect. */
   pendingRoomCode?: string | null;
+  /** Play mode for the pending code (AI duel vs PvP room). */
+  pendingMode?: PendingPlayMode;
   showProfileLink?: boolean;
 };
 
@@ -34,6 +37,7 @@ function displayFromUser(user: {
 export default function AuthBar({
   onProfile,
   pendingRoomCode,
+  pendingMode = "room",
   showProfileLink = true,
 }: Props) {
   const { user, signIn, signOut, isLoading: authKitLoading } = useAuth();
@@ -53,19 +57,24 @@ export default function AuthBar({
 
   function onSignIn() {
     playUiClick();
-    const room =
-      pendingRoomCode ??
-      peekPendingRoom() ??
-      new URLSearchParams(window.location.search).get("room");
-    if (room) savePendingRoom(room);
+    const peeked = peekPendingRoom();
+    const roomFromUrl = new URLSearchParams(window.location.search).get("room");
+    const room = pendingRoomCode ?? peeked?.code ?? roomFromUrl;
+    const mode: PendingPlayMode =
+      pendingRoomCode != null
+        ? pendingMode
+        : (peeked?.mode ?? "room");
+    if (room) savePendingRoom(room, mode);
     void signIn({
-      state: room ? { room: String(room).toUpperCase() } : undefined,
+      state: room
+        ? { room: String(room).toUpperCase(), mode }
+        : undefined,
     });
   }
 
   function onSignOut() {
     playUiClick();
-    void signOut();
+    void signOut({ returnTo: window.location.origin });
   }
 
   return (

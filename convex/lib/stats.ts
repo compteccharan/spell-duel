@@ -2,6 +2,7 @@ import type { MutationCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { TIERS, type Tier, isTier } from "./tiers";
 import { opponentId } from "./duel";
+import { rivalByKey } from "../ai/rivals";
 
 function tierRank(tier: Tier | null | undefined): number {
   if (!tier || !isTier(tier)) return -1;
@@ -98,9 +99,19 @@ function maybeUpgradeBest(
   };
 }
 
+function aiOpponentLabel(duel: Doc<"duels">, foe: Doc<"players"> | null): string {
+  const rival = duel.aiRivalKey ? rivalByKey(duel.aiRivalKey) : null;
+  const name = rival?.name ?? foe?.displayName ?? "AI Rival";
+  const diff = duel.aiDifficulty
+    ? duel.aiDifficulty.charAt(0).toUpperCase() + duel.aiDifficulty.slice(1)
+    : null;
+  return diff ? `${name} · ${diff}` : name;
+}
+
 /**
  * Apply career stats exactly once per finished duel (KO / forfeit / abandon).
  * Idempotent via duels.statsAppliedAt.
+ * Vs-AI: updates aiWins/aiLosses only (never PvP wins/losses/streaks).
  */
 export async function applyDuelStatsOnce(
   ctx: MutationCtx,
@@ -123,18 +134,62 @@ export async function applyDuelStatsOnce(
   const now = Date.now();
   const endReason = duel.endReason ?? "ko";
   const endedAt = duel.endedAt ?? now;
+  const vsAi = duel.isVsAi === true;
 
   const players: Id<"players">[] = [duel.player1Id, duel.player2Id];
   for (const playerId of players) {
     const player = await ctx.db.get(playerId);
     if (!player) continue;
+    // Never write career stats onto synthetic AI seats.
+    if (player.isAi) continue;
 
     const foeId = opponentId(duel, playerId);
     const foe = await ctx.db.get(foeId);
-    const opponentName = foe?.displayName ?? "Rival";
+    const opponentName = vsAi
+      ? aiOpponentLabel(duel, foe)
+      : (foe?.displayName ?? "Rival");
 
     const { damage, elements } = await damageAndElements(ctx, duelId, playerId);
     const best = await bestCastForPlayer(ctx, duelId, playerId);
+    const bestPatch = maybeUpgradeBest(player, best);
+
+    if (vsAi) {
+      let result: "win" | "loss" | "draw" = "draw";
+      let aiWins = player.aiWins ?? 0;
+      let aiLosses = player.aiLosses ?? 0;
+
+      if (endReason === "abandoned" || !duel.winnerId) {
+        result = "draw";
+      } else if (duel.winnerId === playerId) {
+        result = "win";
+        aiWins += 1;
+      } else {
+        result = "loss";
+        aiLosses += 1;
+      }
+
+      await ctx.db.patch(playerId, {
+        aiWins,
+        aiLosses,
+        totalDamage: (player.totalDamage ?? 0) + damage,
+        elementCounts: mergeElementCounts(player.elementCounts, elements),
+        updatedAt: now,
+        ...bestPatch,
+      });
+
+      await ctx.db.insert("matchHistory", {
+        playerId,
+        duelId,
+        opponentName,
+        result,
+        endReason,
+        bestCastText: best?.text,
+        bestCastTier: best?.tier ?? undefined,
+        bestCastDamage: best?.damage,
+        endedAt,
+      });
+      continue;
+    }
 
     let result: "win" | "loss" | "draw" = "draw";
     let wins = player.wins ?? 0;
@@ -155,8 +210,6 @@ export async function applyDuelStatsOnce(
       losses += 1;
       currentWinStreak = 0;
     }
-
-    const bestPatch = maybeUpgradeBest(player, best);
 
     await ctx.db.patch(playerId, {
       wins,

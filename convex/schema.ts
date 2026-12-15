@@ -16,6 +16,12 @@ const endReasonValidator = v.union(
   v.literal("merged"),
 );
 
+const aiDifficultyValidator = v.union(
+  v.literal("apprentice"),
+  v.literal("adept"),
+  v.literal("archmage"),
+);
+
 export default defineSchema({
   players: defineTable({
     displayName: v.string(),
@@ -26,6 +32,10 @@ export default defineSchema({
     avatar: v.optional(v.string()),
     /** Lowercased display name for uniqueness checks. */
     nameLower: v.optional(v.string()),
+    /** Synthetic AI rival seat (never a human account). */
+    isAi: v.optional(v.boolean()),
+    /** Stable rival key for AI seats (lookup); never a client guest credential. */
+    aiRivalKey: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
     /** Legacy merge list; idempotency now uses guestMerges. Kept optional for old rows. */
@@ -33,6 +43,9 @@ export default defineSchema({
     // Career stats (updated once per finished duel via statsAppliedAt).
     wins: v.optional(v.number()),
     losses: v.optional(v.number()),
+    /** Separate vs-AI record (not PvP wins/losses/streaks). */
+    aiWins: v.optional(v.number()),
+    aiLosses: v.optional(v.number()),
     matchesPlayed: v.optional(v.number()),
     /** Room + practice damage dealt. */
     totalDamage: v.optional(v.number()),
@@ -48,7 +61,8 @@ export default defineSchema({
   })
     .index("by_workosUserId", ["workosUserId"])
     .index("by_guestId", ["guestId"])
-    .index("by_nameLower", ["nameLower"]),
+    .index("by_nameLower", ["nameLower"])
+    .index("by_aiRivalKey", ["aiRivalKey"]),
 
   /**
    * Indexed claim that a browser guestId was merged into an account.
@@ -85,6 +99,25 @@ export default defineSchema({
     player1Id: v.id("players"),
     player2Id: v.id("players"),
     isVsAi: v.boolean(),
+    /** AI difficulty when isVsAi. */
+    aiDifficulty: v.optional(aiDifficultyValidator),
+    /** Rival key from convex/ai/rivals.ts. */
+    aiRivalKey: v.optional(v.string()),
+    /** True while the server is generating the AI cast. */
+    aiThinking: v.optional(v.boolean()),
+    /** Last AI taunt line for the announcer. */
+    aiTaunt: v.optional(v.string()),
+    /**
+     * Test-only: next AI turn skips the model and uses fallback spells.
+     * Never set from client mutations. The AI turn watchdog passes
+     * forceModelFailure to runAiTurn instead of patching this field.
+     */
+    forceAiModelFailure: v.optional(v.boolean()),
+    /**
+     * Test-only: next AI turn takes the apprentice fizzle path.
+     * Never set from client mutations.
+     */
+    forceAiFizzle: v.optional(v.boolean()),
     status: v.union(v.literal("active"), v.literal("finished")),
     player1Hp: v.number(),
     player2Hp: v.number(),
@@ -140,6 +173,11 @@ export default defineSchema({
     normalizedKey: v.optional(v.string()),
     appliedAt: v.optional(v.number()),
     repeated: v.optional(v.boolean()),
+    /**
+     * Budget decision from runAiTurn for AI casts. When false, judgeCast
+     * must not call paid models even if the spell is uncached.
+     */
+    allowLlm: v.optional(v.boolean()),
   })
     .index("by_player", ["player"])
     .index("by_duelId", ["duelId"])

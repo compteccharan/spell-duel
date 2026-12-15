@@ -3,7 +3,9 @@
  * Never expose as public mutations.
  */
 import { internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
+import { loadAiTurnContext } from "./aiDuel";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { applyDuelStatsOnce } from "./lib/stats";
 
@@ -154,6 +156,8 @@ export const getPlayerByGuest = internalQuery({
       nameLower: row.nameLower ?? null,
       wins: row.wins ?? 0,
       losses: row.losses ?? 0,
+      aiWins: row.aiWins ?? 0,
+      aiLosses: row.aiLosses ?? 0,
       matchesPlayed: row.matchesPlayed ?? 0,
       totalDamage: row.totalDamage ?? 0,
       mergedGuestIds: row.mergedGuestIds ?? [],
@@ -244,9 +248,17 @@ export const getDuel = internalQuery({
       status: duel.status,
       player1Id: duel.player1Id,
       player2Id: duel.player2Id,
+      turnPlayerId: duel.turnPlayerId,
       winnerId: duel.winnerId ?? null,
       endReason: duel.endReason ?? null,
       statsAppliedAt: duel.statsAppliedAt ?? null,
+      isVsAi: duel.isVsAi === true,
+      aiDifficulty: duel.aiDifficulty ?? null,
+      aiThinking: duel.aiThinking === true,
+      aiTaunt: duel.aiTaunt ?? null,
+      pendingCastId: duel.pendingCastId ?? null,
+      player1Hp: duel.player1Hp,
+      player2Hp: duel.player2Hp,
     };
   },
 });
@@ -308,5 +320,105 @@ export const seedAppliedSpell = internalMutation({
       repeated: false,
     });
     return { ok: true as const, spellId };
+  },
+});
+
+/** Test-only: force the next AI turn onto the fallback path. */
+export const setForceAiModelFailure = internalMutation({
+  args: { duelId: v.id("duels"), value: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return { ok: false as const };
+    await ctx.db.patch(args.duelId, {
+      forceAiModelFailure: args.value !== false,
+    });
+    return { ok: true as const };
+  },
+});
+
+/** Test-only: force the next AI turn to take the deliberate fizzle path. */
+export const setForceAiFizzle = internalMutation({
+  args: { duelId: v.id("duels"), value: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return { ok: false as const };
+    await ctx.db.patch(args.duelId, {
+      forceAiFizzle: args.value !== false,
+    });
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Test-only: run AI turn immediately (0 think delay).
+ * Sets force flags on the duel so any already-scheduled runAiTurn also
+ * sees them; schedules one immediate run with the current turnCounter
+ * (stale duplicates bail via turnCounter / pendingCastId).
+ */
+export const forceRunAiTurn = internalMutation({
+  args: {
+    duelId: v.id("duels"),
+    forceModelFailure: v.optional(v.boolean()),
+    forceFizzle: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel || !duel.isVsAi || duel.status !== "active") {
+      return { ok: false as const, reason: "inactive" };
+    }
+    const turnCounter = duel.turnCounter ?? 0;
+    const patch: {
+      aiThinking: boolean;
+      turnDeadline: undefined;
+      forceAiModelFailure?: boolean;
+      forceAiFizzle?: boolean;
+    } = {
+      aiThinking: true,
+      turnDeadline: undefined,
+    };
+    if (args.forceModelFailure) patch.forceAiModelFailure = true;
+    if (args.forceFizzle) patch.forceAiFizzle = true;
+    await ctx.db.patch(duel._id, patch);
+    await ctx.scheduler.runAfter(0, internal.ai.runAiTurn.runAiTurn, {
+      duelId: duel._id,
+      turnCounter,
+      forceModelFailure: args.forceModelFailure === true,
+      forceFizzle: args.forceFizzle === true,
+    });
+    return { ok: true as const, turnCounter };
+  },
+});
+
+/** Test-only: read AI turn context (counter-element hint, etc.). */
+export const getAiTurnSnapshot = internalQuery({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    const snap = await loadAiTurnContext(ctx, args.duelId);
+    if (!snap) return null;
+    return {
+      turnCounter: snap.turnCounter,
+      aiThinking: snap.aiThinking,
+      playerLastElement: snap.playerLastElement,
+      playerLastTier: snap.playerLastTier,
+      counterElement: snap.counterElement,
+      forceAiModelFailure: snap.forceAiModelFailure,
+      forceAiFizzle: snap.forceAiFizzle,
+    };
+  },
+});
+
+/** Test-only: read whether a player row is an AI seat. */
+export const getPlayerAiFlags = internalQuery({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.playerId);
+    if (!row) return null;
+    return {
+      playerId: row._id,
+      isAi: row.isAi === true,
+      aiRivalKey: row.aiRivalKey ?? null,
+      guestId: row.guestId ?? null,
+      displayName: row.displayName,
+    };
   },
 });
