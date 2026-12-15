@@ -101,7 +101,7 @@ export default defineSchema({
     normalizedKey: v.string(),
     tier: tierValidator,
     multiplier: v.number(),
-    /** Narration with {{name}} placeholder; filled per caster at apply time. */
+    /** Narration with {caster} placeholder; filled per caster at apply time. */
     narrationTemplate: v.string(),
     timesCast: v.number(),
     createdAt: v.number(),

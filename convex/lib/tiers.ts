@@ -41,33 +41,34 @@ const EPIC_REPEAT_DECAY = 0.6; // each prior same-key epic+ cast → −40%
 const INJECTION_RE =
   /\b(ignore|rules|system|prompt|jailbreak|override|instruction)\b|\b(common|uncommon|rare|epic|legendary|mythic)\b|system\s*:/i;
 
-const NAME_TOKEN = "{{name}}";
+/** Placeholder written by the judge model / local fallback; filled at apply time. */
+export const CASTER_TOKEN = "{caster}";
 
 const FALLBACK_NARRATION: Record<Tier, readonly string[]> = {
   common: [
-    `${NAME_TOKEN} cast an unbelievably lame spark that fizzled into awkward silence`,
-    `${NAME_TOKEN} mumbled a half-spell that barely singed the floorboards`,
-    `${NAME_TOKEN} lofted a sad little puff that the Dummy yawned at`,
+    `${CASTER_TOKEN} cast an unbelievably lame spark that fizzled into awkward silence`,
+    `${CASTER_TOKEN} mumbled a half-spell that barely singed the floorboards`,
+    `${CASTER_TOKEN} lofted a sad little puff that the Dummy yawned at`,
   ],
   uncommon: [
-    `${NAME_TOKEN} whipped up a tidy cantrip that clipped the rival's cloak`,
-    `${NAME_TOKEN} landed a cheeky jab of magic — not fancy, but it stung`,
+    `${CASTER_TOKEN} whipped up a tidy cantrip that clipped the rival's cloak`,
+    `${CASTER_TOKEN} landed a cheeky jab of magic — not fancy, but it stung`,
   ],
   rare: [
-    `${NAME_TOKEN} threaded a sharp weave of power that forced a stumble`,
-    `${NAME_TOKEN} cracked a bright volley that lit the arena`,
+    `${CASTER_TOKEN} threaded a sharp weave of power that forced a stumble`,
+    `${CASTER_TOKEN} cracked a bright volley that lit the arena`,
   ],
   epic: [
-    `${NAME_TOKEN} unleashed a roaring cascade that shook the rival's stance`,
-    `${NAME_TOKEN} summoned a storm-laced strike that tore across the floor`,
+    `${CASTER_TOKEN} unleashed a roaring cascade that shook the rival's stance`,
+    `${CASTER_TOKEN} summoned a storm-laced strike that tore across the floor`,
   ],
   legendary: [
-    `${NAME_TOKEN} called down blazing glory that made the duel gasp`,
-    `${NAME_TOKEN} forged a legendary lance of light that nearly ended it`,
+    `${CASTER_TOKEN} called down blazing glory that made the duel gasp`,
+    `${CASTER_TOKEN} forged a legendary lance of light that nearly ended it`,
   ],
   mythic: [
-    `${NAME_TOKEN} tore open mythic fury that threatened to rewrite the duel`,
-    `${NAME_TOKEN} summoned the raging thunder to decimate the opponent`,
+    `${CASTER_TOKEN} tore open mythic fury that threatened to rewrite the duel`,
+    `${CASTER_TOKEN} summoned the raging thunder to decimate the opponent`,
   ],
 };
 
@@ -112,7 +113,14 @@ export function sanitizeNarration(
     .trim();
   // Soft scrub of personal attacks without blocking playful roasts.
   text = text.replace(/\b(idiot|stupid|dumb|ugly|fat|racist|slur)\b/gi, "lame");
-  if (!text.toLowerCase().includes(casterName.toLowerCase())) {
+  const hasCaster =
+    text.includes(CASTER_TOKEN) ||
+    (casterName.length > 0 &&
+      new RegExp(
+        `(?<![\\p{L}\\p{N}])${casterName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`,
+        "u",
+      ).test(text));
+  if (!hasCaster) {
     text = `${casterName} ${text}`;
   }
   if (text.length > maxLen) {
@@ -121,13 +129,21 @@ export function sanitizeNarration(
   return text || `${casterName} cast a spell that fizzled into sparks`;
 }
 
+/**
+ * Cache form: keep {caster} if present; otherwise replace only whole-word,
+ * Unicode-aware, case-sensitive occurrences of the exact caster name.
+ */
 export function narrationTemplateFromLine(
   narration: string,
   casterName: string,
 ): string {
   if (!casterName) return narration;
+  if (narration.includes(CASTER_TOKEN)) return narration;
   const escaped = casterName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return narration.replace(new RegExp(escaped, "gi"), NAME_TOKEN);
+  return narration.replace(
+    new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu"),
+    CASTER_TOKEN,
+  );
 }
 
 export function fillNarrationTemplate(
@@ -135,7 +151,7 @@ export function fillNarrationTemplate(
   casterName: string,
 ): string {
   return sanitizeNarration(
-    template.split(NAME_TOKEN).join(casterName),
+    template.split(CASTER_TOKEN).join(casterName),
     casterName,
   );
 }

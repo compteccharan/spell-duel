@@ -12,6 +12,33 @@ if (!url) {
   process.exit(0);
 }
 
+function convexRun(fn: string, argsJson = "{}"): unknown {
+  const result = spawnSync("npx", ["convex", "run", fn, argsJson], {
+    encoding: "utf8",
+    env: process.env,
+    cwd: new URL("..", import.meta.url).pathname,
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `convex run ${fn} failed (${result.status}): ${result.stderr || result.stdout}`,
+    );
+  }
+  const out = (result.stdout || "").trim();
+  const start = out.lastIndexOf("{");
+  const end = out.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    throw new Error(`No JSON in convex run ${fn} output: ${out}`);
+  }
+  return JSON.parse(out.slice(start, end + 1));
+}
+
+// Unit-style checks against the deployed lib (narration + Unicode cache keys).
+{
+  const lib = convexRun("testHelpers:libChecks") as { ok?: boolean };
+  assert.equal(lib.ok, true, "testHelpers:libChecks must return { ok: true }");
+  console.log("check-judge: unit checks ok (narration + cacheKey)");
+}
+
 type Preview = {
   tier: string;
   damage: number;

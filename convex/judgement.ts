@@ -8,11 +8,13 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { TURN_MS } from "./lib/constants";
-import { echoKey, elementsForSpell } from "./lib/scoring";
+import { cacheKey, elementsForSpell } from "./lib/scoring";
 import {
   type Tier,
+  CASTER_TOKEN,
   clampTier,
   fallbackNarration,
+  fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
   isEpicPlus,
@@ -81,13 +83,16 @@ export const getCastContext = internalQuery({
       }
     }
 
-    const normalizedKey = spell.normalizedKey ?? echoKey(spell.text);
-    const cached = await ctx.db
-      .query("judgements")
-      .withIndex("by_normalizedKey", (q) =>
-        q.eq("normalizedKey", normalizedKey),
-      )
-      .unique();
+    const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
+    const cached =
+      normalizedKey === ""
+        ? null
+        : await ctx.db
+            .query("judgements")
+            .withIndex("by_normalizedKey", (q) =>
+              q.eq("normalizedKey", normalizedKey),
+            )
+            .unique();
 
     return {
       spellId: spell._id,
@@ -135,11 +140,15 @@ async function antiFarmCounts(
       .take(STATS_SPELL_LIMIT);
   }
 
+  if (normalizedKey === "") {
+    return { priorEpicPlusSameKey: 0, priorMythicSameKey: 0 };
+  }
+
   const prior = rows.filter(
     (s) =>
       s._id !== excludeSpellId &&
       (s.status === "applied" || s.status === undefined) &&
-      (s.normalizedKey ?? echoKey(s.text)) === normalizedKey,
+      (s.normalizedKey || cacheKey(s.text)) === normalizedKey,
   );
 
   let priorEpicPlusSameKey = 0;
@@ -274,8 +283,14 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     casterName =
       (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
   }
-  const narration = sanitizeNarration(args.narration, casterName);
-  const normalizedKey = spell.normalizedKey ?? echoKey(spell.text);
+  const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
+  const rawTemplate = args.narration.includes(CASTER_TOKEN)
+    ? args.narration
+    : narrationTemplateFromLine(args.narration, casterName);
+  const template = rawTemplate.includes(CASTER_TOKEN)
+    ? rawTemplate
+    : `${CASTER_TOKEN} ${rawTemplate}`.replace(/\s+/g, " ").trim();
+  const narration = fillNarrationTemplate(template, casterName);
   const base = spell.baseDamage ?? spell.damage;
   const repeated = spell.repeated ?? false;
 
@@ -297,8 +312,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     priorMythicSameKey: counts.priorMythicSameKey,
   });
 
-  const template = narrationTemplateFromLine(narration, casterName);
-  const shouldCache = args.cacheResult === true;
+  const shouldCache = args.cacheResult === true && normalizedKey !== "";
   if (shouldCache) {
     await insertJudgementCache(ctx, {
       normalizedKey,

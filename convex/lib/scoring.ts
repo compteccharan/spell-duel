@@ -56,6 +56,20 @@ export function echoKey(spell: string): string {
   return tokenize(spell).join(" ");
 }
 
+/**
+ * Unicode-preserving cache / echo identity key.
+ * NFKC → lowercase → keep letter/number runs → collapse whitespace.
+ * Empty when the spell has no letter/number content (skip cache for those).
+ */
+export function cacheKey(spell: string): string {
+  return spell
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
 export function matchedElements(words: string[]): Set<string> {
   const found = new Set<string>();
   for (const [element, keywords] of Object.entries(ELEMENT_KEYWORDS)) {
@@ -92,8 +106,14 @@ export function baseDamage(
   recentSpells: string[] = [],
 ): { damage: number; repeated: boolean } {
   const words = tokenize(spell);
+  // Unicode-preserving echo identity (ASCII echoKey collapses CJK to "").
+  const key = cacheKey(spell);
+  const repeated =
+    key !== "" &&
+    recentSpells.some((prior) => cacheKey(prior) === key);
+
   if (words.length === 0) {
-    return { damage: MIN_DAMAGE, repeated: false };
+    return { damage: MIN_DAMAGE, repeated };
   }
 
   const elements = matchedElements(words);
@@ -103,9 +123,6 @@ export function baseDamage(
   const lengthChars = Math.min(spell.trim().length, LENGTH_CAP_CHARS);
   const lengthDamage = lengthChars * LENGTH_DAMAGE_PER_CHAR;
   const wordPenalty = repeatPenalty(words);
-
-  const key = echoKey(spell);
-  const repeated = recentSpells.some((prior) => echoKey(prior) === key);
 
   const capped = Math.min(
     MAX_DAMAGE,

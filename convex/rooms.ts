@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
 import { START_HP, TURN_MS } from "./lib/constants";
-import { baseDamage, echoKey, elementsForSpell } from "./lib/scoring";
+import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { isTier, type Tier } from "./lib/tiers";
 import {
   WATCHDOG_MS,
@@ -435,7 +435,7 @@ export const castInRoom = mutation({
       playerId: caster._id,
       status: "pending",
       baseDamage: floorDamage,
-      normalizedKey: echoKey(text),
+      normalizedKey: cacheKey(text),
       elements: elementsForSpell(text),
       castTimeMs,
       repeated,

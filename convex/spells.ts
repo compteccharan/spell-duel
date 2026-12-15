@@ -1,7 +1,7 @@
 import { mutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
-import { baseDamage, echoKey, elementsForSpell } from "./lib/scoring";
+import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { WATCHDOG_MS } from "./lib/duel";
 
 /**
@@ -55,7 +55,7 @@ export const castSpell = mutation({
       createdAt: now,
       status: "pending",
       baseDamage: floorDamage,
-      normalizedKey: echoKey(text),
+      normalizedKey: cacheKey(text),
       elements: elementsForSpell(text),
       repeated,
     });
