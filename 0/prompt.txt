@@ -1,0 +1,41 @@
+Read AGENTS.md first. Fix ALL of these open Entire Trail #22 review findings on this branch (session 8, music) in one pass:
+
+[01M9X0BNKJ38]
+Location: src/audio/music.ts:143
+
+Muting during a lobby/match crossfade silences only the incoming element because the settings listener updates `slots[current]` (`src/audio/music.ts:197-206`), while this assignment continues restoring the outgoing element's cached, nonzero volume. Music therefore remains audible until the fade finishes despite the control showing muted. Apply mute to both slots and ensure the fade cannot restore outgoing volume while muted.
+[01M9X0BNKDS5]
+Location: src/audio/music.ts:205
+
+iOS Safari does not support programmatic adjustment of `HTMLMediaElement.volume`, so assigning zero does not mute this music. Once playback starts through the unmute handler (`src/components/MuteToggle.tsx:18-20`), subsequent presses of Mute cannot silence it, and the intended attenuation/crossfade is also ineffective. Use supported mute/pause controls for silence and a Web Audio gain stage for attenuation and fades.
+[01M9X0BNK5JA]
+Location: src/audio/music.ts:188-189
+
+On touch devices, `pointerdown` precedes the activation-triggering `pointerup`/`touchend`, so playback can be rejected after this one-shot listener has already been consumed. For example, tapping “Duel the AI” only changes `aiOpen` (`src/Lobby.tsx:167-169`), leaving the track unchanged and providing no subsequent music retry on further taps. Unlock on an activation-triggering event and retain a retry path until playback succeeds.
+[01M9X08G6S2T]
+Location: audio/README.md:9
+
+This README paragraph records history ("was removed in session 8 … no longer emits `ambient_loop`") instead of describing the current system. That belongs in the hackathon log, which already covers it, so delete it here.
+[01M9X08G6MCQ]
+Location: audio/gen_audio.py:598-599
+
+The removal leaves changelog-style text behind: a comment saying "ambient_loop removed (session 8) … Do not re-add" and the constants `q = "4"` and `br = "96k"`, which used to be conditionals. Delete the comment and inline the literals.
+[01M9X08G6FC3]
+Location: src/audio/music.ts:176-191
+
+`hookGesture` adds a second pair of one-shot `pointerdown`/`keydown` listeners that call `unlockAudio()`, even though `App.tsx` already registers the same listeners for the same purpose. That gives two unlock paths to keep in sync. Have App's existing handler unlock music too, or export one shared unlock.
+[01M9X08G691M]
+Location: src/audio/music.ts:125-170
+
+Several lines are leftover debris: the `else if (vol === 0) { /* keep element */ }` branch does nothing, the condition `startVol > 0 || !isMuted()` is just `!isMuted()`, `settingsUnsub` is never called, and `Slot.track` repeats its map key. Simplify these.
+[01M9X08G65W0]
+Location: src/audio/music.ts:212-228
+
+`window.__spellDuelMusic`, the `data-testid` attributes and the global `Window` typing in `vite-env.d.ts` ship in production, but no test in the repo uses them. `getMusicTrack` is also exported and never used. Remove these unused test hooks or add the tests that need them.
+[01M9X08G60JP]
+Location: src/audio/music.ts:54-57
+
+Mute only works by setting `el.volume` to 0, and the crossfade also depends on `el.volume`. iOS Safari treats `HTMLMediaElement.volume` as read-only, so there the music keeps playing at full level after MuteToggle and the tracks don't fade. When muted, set `el.muted` or pause the element instead.
+
+Guidance: route each <audio> through a Web Audio GainNode (createMediaElementSource into the existing AudioContext from sfx.ts, if it exposes one, otherwise a music AudioContext resumed on unlock), and do volume, attenuation and ~1s crossfades on the gain. Mute must work everywhere incl. iOS: when muted set el.muted = true and/or pause, and apply mute to BOTH slots so a crossfade in progress can't restore the outgoing track; when unmuted resume/unmute and fade back. If Web Audio routing of media elements fails (e.g. CORS), fall back to el.muted/pause for mute. Gesture unlock: listen for activation-triggering events (pointerup, touchend, click, keydown) and keep retrying on later gestures until playback actually succeeds (check play() promises); share one unlock path with App's existing listeners. Keep the test hooks: our live test reads data-testid music elements and window.__spellDuelMusic; instead of removing them, document them as the live-test hooks (add a short note in the music.ts comment). Remove the changelog text and debris as described.
+Then run npm run build and the non-LLM checks: check-lib, check-room-code, check-timer, check-room-flow, check-accounts (CONVEX_URL in env; never read .env files). Do NOT run check-judge or check-ai (Gemini daily quota exhausted). Report per-finding changes and outputs. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
