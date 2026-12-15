@@ -235,7 +235,6 @@ export default function App() {
     body = (
       <AiDuelScreen
         code={screen.code}
-        displayName={displayName}
         onLeave={() => setScreen({ kind: "lobby" })}
         onProfile={() =>
           setScreen({

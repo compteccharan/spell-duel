@@ -103,16 +103,21 @@ export const getCastContext = internalQuery({
     let casterName = spell.casterName?.trim() || "Wizard";
     let guestId = spell.guestId ?? null;
     let rateLimitKey = spell.rateLimitKey ?? null;
+    let isAiCaster = false;
     if (spell.playerId) {
       const player = await ctx.db.get(spell.playerId);
       if (player) {
         casterName = player.displayName;
-        guestId = guestId ?? player.guestId ?? null;
-        rateLimitKey =
-          rateLimitKey ??
-          player.workosUserId ??
-          player.guestId ??
-          null;
+        isAiCaster = player.isAi === true;
+        // AI seats have no guestId; keep spell.rateLimitKey (human accounting).
+        if (!isAiCaster) {
+          guestId = guestId ?? player.guestId ?? null;
+          rateLimitKey =
+            rateLimitKey ??
+            player.workosUserId ??
+            player.guestId ??
+            null;
+        }
       }
     }
 
@@ -142,6 +147,8 @@ export const getCastContext = internalQuery({
       guestId,
       /** Prefer WorkOS subject, else guestId, for LLM budget buckets. */
       rateLimitKey: rateLimitKey ?? guestId,
+      /** AI casts already consumed human budget in runAiTurn — skip second charge. */
+      isAiCaster,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
       duelId: spell.duelId ?? null,
@@ -470,14 +477,14 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     await applyDuelStatsOnce(ctx, duel._id);
   } else {
     const foeIsAi = duel.isVsAi && foeId === duel.player2Id;
+    // Deadline / aiThinking are set by scheduleTurnDeadline / scheduleAiThinking.
     await ctx.db.patch(duel._id, {
       ...patch,
-      aiThinking: foeIsAi ? true : false,
-      // Human turn gets a deadline; AI turn uses thinking + watchdog instead.
-      turnDeadline: foeIsAi ? undefined : undefined,
+      turnDeadline: undefined,
+      aiThinking: false,
     });
     if (foeIsAi) {
-      await scheduleAiThinking(ctx, duel._id);
+      await scheduleAiThinking(ctx, duel._id, nextCounter);
     } else {
       await scheduleTurnDeadline(ctx, duel._id, nextCounter);
     }
@@ -624,11 +631,11 @@ export const fizzleTurn = internalMutation({
       turnCounter: nextCounter,
       pendingCastId: undefined,
       consecutiveFizzles,
-      aiThinking: foeIsAi,
+      aiThinking: false,
       turnDeadline: undefined,
     });
     if (foeIsAi) {
-      await scheduleAiThinking(ctx, duel._id);
+      await scheduleAiThinking(ctx, duel._id, nextCounter);
     } else {
       await scheduleTurnDeadline(ctx, duel._id, nextCounter);
     }

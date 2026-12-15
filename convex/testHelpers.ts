@@ -3,7 +3,9 @@
  * Never expose as public mutations.
  */
 import { internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
+import { counterElement } from "./ai/rivals";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { applyDuelStatsOnce } from "./lib/stats";
 
@@ -318,5 +320,118 @@ export const seedAppliedSpell = internalMutation({
       repeated: false,
     });
     return { ok: true as const, spellId };
+  },
+});
+
+/** Test-only: force the next AI turn onto the fallback path. */
+export const setForceAiModelFailure = internalMutation({
+  args: { duelId: v.id("duels"), value: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return { ok: false as const };
+    await ctx.db.patch(args.duelId, {
+      forceAiModelFailure: args.value !== false,
+    });
+    return { ok: true as const };
+  },
+});
+
+/** Test-only: force the next AI turn to take the deliberate fizzle path. */
+export const setForceAiFizzle = internalMutation({
+  args: { duelId: v.id("duels"), value: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return { ok: false as const };
+    await ctx.db.patch(args.duelId, {
+      forceAiFizzle: args.value !== false,
+    });
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Test-only: run AI turn immediately (0 think delay).
+ * Sets force flags on the duel so any already-scheduled runAiTurn also
+ * sees them; schedules one immediate run with the current turnCounter
+ * (stale duplicates bail via turnCounter / pendingCastId).
+ */
+export const forceRunAiTurn = internalMutation({
+  args: {
+    duelId: v.id("duels"),
+    forceModelFailure: v.optional(v.boolean()),
+    forceFizzle: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel || !duel.isVsAi || duel.status !== "active") {
+      return { ok: false as const, reason: "inactive" };
+    }
+    const turnCounter = duel.turnCounter ?? 0;
+    const patch: {
+      aiThinking: boolean;
+      turnDeadline: undefined;
+      forceAiModelFailure?: boolean;
+      forceAiFizzle?: boolean;
+    } = {
+      aiThinking: true,
+      turnDeadline: undefined,
+    };
+    if (args.forceModelFailure) patch.forceAiModelFailure = true;
+    if (args.forceFizzle) patch.forceAiFizzle = true;
+    await ctx.db.patch(duel._id, patch);
+    await ctx.scheduler.runAfter(0, internal.ai.runAiTurn.runAiTurn, {
+      duelId: duel._id,
+      turnCounter,
+      forceModelFailure: args.forceModelFailure === true,
+      forceFizzle: args.forceFizzle === true,
+    });
+    return { ok: true as const, turnCounter };
+  },
+});
+
+/** Test-only: read AI turn context (counter-element hint, etc.). */
+export const getAiTurnSnapshot = internalQuery({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel || !duel.isVsAi) return null;
+    // Reuse the production context query fields via a thin re-read.
+    const human = await ctx.db.get(duel.player1Id);
+    if (!human) return null;
+    const recent = await ctx.db
+      .query("spells")
+      .withIndex("by_duelId_and_playerId", (q) =>
+        q.eq("duelId", duel._id).eq("playerId", human._id),
+      )
+      .order("desc")
+      .take(8);
+    const lastHuman = recent.find((s) => s.status === "applied");
+    const playerLastElement = lastHuman?.elements?.[0] ?? null;
+    return {
+      turnCounter: duel.turnCounter ?? 0,
+      aiThinking: duel.aiThinking === true,
+      playerLastElement,
+      playerLastTier:
+        typeof lastHuman?.tier === "string" ? lastHuman.tier : null,
+      counterElement: counterElement(playerLastElement),
+      forceAiModelFailure: duel.forceAiModelFailure === true,
+      forceAiFizzle: duel.forceAiFizzle === true,
+    };
+  },
+});
+
+/** Test-only: read whether a player row is an AI seat. */
+export const getPlayerAiFlags = internalQuery({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.playerId);
+    if (!row) return null;
+    return {
+      playerId: row._id,
+      isAi: row.isAi === true,
+      aiRivalKey: row.aiRivalKey ?? null,
+      guestId: row.guestId ?? null,
+      displayName: row.displayName,
+    };
   },
 });

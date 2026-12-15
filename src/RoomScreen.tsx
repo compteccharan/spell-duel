@@ -1,43 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { getGuestId } from "./lib/guest";
-import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
-import {
-  impactFxForElement,
-  resolveCastElement,
-  type ImpactKind,
-  type SpellElementId,
-} from "./lib/elements";
-import HpBar from "./components/HpBar";
+import { CAST_FIZZLE, errorMessage } from "./lib/ui";
+import { resolveCastElement } from "./lib/elements";
 import TurnTimer from "./components/TurnTimer";
-import StatsPanel from "./components/StatsPanel";
-import ArenaScene from "./components/ArenaScene";
-import RuneCircle from "./components/RuneCircle";
-import ImpactFx from "./components/ImpactFx";
-import AnnouncerReveal from "./components/AnnouncerReveal";
 import AuthBar from "./components/AuthBar";
 import CompactPlayHeader from "./components/CompactPlayHeader";
 import MuteToggle from "./components/MuteToggle";
-import {
-  ElementSigil,
-  type SpellTier,
-  type SpriteState,
-} from "./assets-slots";
-import {
-  playCast,
-  playDefeat,
-  playFizzle,
-  playUiClick,
-  playVictory,
-  startAmbient,
-  stopAmbient,
-} from "./audio/sfx";
-import {
-  CAST_SEQ,
-  isEpicPlus,
-  useCastSequence,
-} from "./lib/useCastSequence";
+import DuelArenaBlock from "./components/DuelArenaBlock";
+import { playCast, playFizzle, playUiClick } from "./audio/sfx";
+import { useDuelPresentation } from "./lib/useDuelPresentation";
 
 type Props = {
   code: string;
@@ -69,24 +42,12 @@ export default function RoomScreen({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [spell, setSpell] = useState("");
   const [busy, setBusy] = useState(false);
-  const [casting, setCasting] = useState(false);
   const [castError, setCastError] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
-  const [floats, setFloats] = useState<FloatNum[]>([]);
-  const [lastSeenCastAt, setLastSeenCastAt] = useState<number | null>(null);
-  const [fxElement, setFxElement] = useState<SpellElementId | null>(null);
-  const [shake, setShake] = useState(false);
-  const [flash, setFlash] = useState(false);
-  const [youState, setYouState] = useState<SpriteState>("idle");
-  const [foeState, setFoeState] = useState<SpriteState>("idle");
-  const [impactKind, setImpactKind] = useState<ImpactKind | null>(null);
-  const [impactKey, setImpactKey] = useState(0);
-  const [revealKey, setRevealKey] = useState(0);
-  const castBaselineReady = useRef(false);
-  const resultSoundRef = useRef(false);
-  const ambientOn = useRef(false);
-  const lastDuelIdRef = useRef<string | null>(null);
-  const { schedule, bumpEpoch, runCastSequence } = useCastSequence();
+
+  const presentation = useDuelPresentation(room ?? undefined, {
+    ambientWhileOpen: true,
+  });
 
   useEffect(() => {
     if (room === undefined) return;
@@ -117,139 +78,6 @@ export default function RoomScreen({
       cancelled = true;
     };
   }, [room, code, guestId, displayName, joinRoom]);
-
-  // Ambient while in an open room arena (waiting or fighting).
-  // Key on a boolean so Convex snapshot updates do not restart ambient.
-  const roomOpen = Boolean(room && room.status !== "closed");
-  useEffect(() => {
-    if (!roomOpen) {
-      if (ambientOn.current) {
-        stopAmbient();
-        ambientOn.current = false;
-      }
-      return;
-    }
-    if (!ambientOn.current) {
-      startAmbient();
-      ambientOn.current = true;
-    }
-    return () => {
-      if (ambientOn.current) {
-        stopAmbient();
-        ambientOn.current = false;
-      }
-    };
-  }, [roomOpen]);
-
-  // Rematch / new duel: reset presentation on every client when duel id changes
-  // (clicking rematch alone only resets the initiator; observers must too).
-  const duelId = room?.duel?.duelId ?? null;
-  useEffect(() => {
-    if (!duelId) return;
-    if (lastDuelIdRef.current === null) {
-      lastDuelIdRef.current = duelId;
-      return;
-    }
-    if (lastDuelIdRef.current !== duelId) {
-      lastDuelIdRef.current = duelId;
-      bumpEpoch();
-      castBaselineReady.current = false;
-      resultSoundRef.current = false;
-      setLastSeenCastAt(null);
-      setFloats([]);
-      setYouState("idle");
-      setFoeState("idle");
-      setCasting(false);
-      setFxElement(null);
-      setImpactKind(null);
-      setShake(false);
-      setFlash(false);
-    }
-  }, [duelId, bumpEpoch]);
-
-  // Damage floats + FX: baseline from first snapshot so reload does not replay old casts.
-  useEffect(() => {
-    if (!room || room.status === "closed") return;
-
-    if (!castBaselineReady.current) {
-      castBaselineReady.current = true;
-      setLastSeenCastAt(room.lastCast?.createdAt ?? null);
-      return;
-    }
-
-    const cast = room.lastCast;
-    if (!cast || cast.createdAt === lastSeenCastAt) return;
-    setLastSeenCastAt(cast.createdAt);
-    setRevealKey((k) => k + 1);
-
-    const myId = room.yourPlayerId;
-    if (!myId) return;
-
-    if (cast.status === "fizzled") {
-      playFizzle();
-      return;
-    }
-
-    const iAmCaster = cast.casterPlayerId === myId;
-    const side: "you" | "dummy" = iAmCaster ? "dummy" : "you";
-    const id = Date.now() + Math.random();
-    setFloats((prev) => [...prev, { id, value: cast.damage, side }]);
-
-    const el = resolveCastElement(cast.elements, cast.text);
-    const tier = (cast.tier as SpellTier | null) ?? "common";
-    setFxElement(el);
-    setCasting(true);
-
-    if (iAmCaster) setYouState("cast");
-    else setFoeState("cast");
-
-    // Own cast already played playCast on submit; opponent casts need it here.
-    if (!iAmCaster) playCast(el);
-
-    const fx = impactFxForElement(el, tier);
-    const epoch = runCastSequence({
-      tier,
-      damage: cast.damage,
-      onEpicPulse: () => {
-        setShake(true);
-        setFlash(true);
-      },
-      onEpicPulseEnd: () => {
-        setShake(false);
-        setFlash(false);
-      },
-      onImpact: () => {
-        if (iAmCaster) setFoeState("hit");
-        else setYouState("hit");
-        setImpactKind(fx);
-        setImpactKey((k) => k + 1);
-      },
-      onCleanup: () => {
-        setCasting(false);
-        setFxElement(null);
-      },
-    });
-
-    schedule(
-      CAST_SEQ.cleanupMs,
-      () => setFloats((prev) => prev.filter((f) => f.id !== id)),
-      epoch,
-    );
-  }, [room, lastSeenCastAt, runCastSequence, schedule]);
-
-  // Victory / defeat once when duel finishes (not on page load of a finished room).
-  useEffect(() => {
-    if (!room?.duel || room.duel.status !== "finished") return;
-    if (!castBaselineReady.current) return;
-    if (resultSoundRef.current) return;
-    const me = room.yourPlayerId;
-    if (!me) return;
-    resultSoundRef.current = true;
-    if (room.duel.winnerId === me) playVictory();
-    else playDefeat();
-    if (room.duel.winnerId === me) setFoeState("ko");
-    else setYouState("ko");
-  }, [room]);
 
   async function onCopyLink() {
     playUiClick();
@@ -286,21 +114,10 @@ export default function RoomScreen({
 
   async function onRematch() {
     playUiClick();
-    bumpEpoch();
+    presentation.resetPresentation();
     setBusy(true);
     setCastError(null);
     setSpell("");
-    castBaselineReady.current = false;
-    setLastSeenCastAt(null);
-    setFloats([]);
-    resultSoundRef.current = false;
-    setYouState("idle");
-    setFoeState("idle");
-    setCasting(false);
-    setFxElement(null);
-    setImpactKind(null);
-    setShake(false);
-    setFlash(false);
     try {
       await rematch({ roomCode: code, guestId });
     } catch (err) {
@@ -559,32 +376,9 @@ export default function RoomScreen({
 
   const myStats = iAmHost ? room.stats?.player1 : room.stats?.player2;
   const foeStats = iAmHost ? room.stats?.player2 : room.stats?.player1;
-  const castElement = room.lastCast
-    ? resolveCastElement(room.lastCast.elements, room.lastCast.text)
-    : null;
-  const shellClass = [
-    "duel-shell",
-    "has-arena",
-    casting ? "is-casting" : "",
-    fxElement ? `cast-fx-${fxElement}` : "",
-    shake ? "is-shaking" : "",
-    room.lastCast?.tier ? `tier-glow-${room.lastCast.tier}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const lastTier = room.lastCast?.tier as SpellTier | undefined;
-  const youRune =
-    lastTier && isEpicPlus(lastTier) && room.lastCast?.casterPlayerId === me
-      ? "gold"
-      : "violet";
-  const foeRune =
-    lastTier && isEpicPlus(lastTier) && room.lastCast?.casterPlayerId !== me
-      ? "gold"
-      : "ember";
 
   return (
-    <div className={shellClass}>
+    <div className={presentation.shellClass}>
       <MuteToggle />
       <div className="cast-particles" aria-hidden />
       <CompactPlayHeader
@@ -622,119 +416,32 @@ export default function RoomScreen({
         }
       />
 
-      <div className="arena-layout">
-        <div className="arena-row">
-        {myStats ? (
-          <StatsPanel
-            label={iAmHost ? hostName : foeName}
-            stats={myStats}
-            side="me"
-          />
-        ) : null}
-
-        <ArenaScene flash={flash} shake={shake}>
-          <RuneCircle
-            variant={youRune}
-            charging={casting && room.lastCast?.casterPlayerId === me}
-            className="arena-rune arena-rune--you"
-          />
-          <RuneCircle
-            variant={foeRune}
-            charging={casting && room.lastCast?.casterPlayerId !== me}
-            className="arena-rune arena-rune--foe"
-          />
-          <div className="arena arena-on-scene">
-            <HpBar
-              label={iAmHost ? hostName : foeName}
-              hp={myHp}
-              side="you"
-              testId="hp-me"
-              maxHp={room.startHp}
-              spriteKind="player"
-              spriteState={youState}
-              onCastEnd={() => setYouState("idle")}
-              onHitEnd={() => setYouState(myHp <= 0 ? "ko" : "idle")}
-            />
-            <div className="vs">vs</div>
-            <HpBar
-              label={iAmHost ? foeName : hostName}
-              hp={foeHp}
-              side="dummy"
-              testId="hp-opponent"
-              maxHp={room.startHp}
-              spriteKind="rival"
-              spriteState={foeState}
-              onCastEnd={() => setFoeState("idle")}
-              onHitEnd={() => setFoeState(foeHp <= 0 ? "ko" : "idle")}
-            />
-            <ImpactFx
-              kind={impactKind}
-              playKey={impactKey}
-              className={
-                room.lastCast?.casterPlayerId === me
-                  ? "arena-impact arena-impact--foe"
-                  : "arena-impact arena-impact--you"
-              }
-            />
-            {floats.map((f) => (
-              <span
-                key={f.id}
-                className={`dmg-float dmg-float-${f.side} sd-dmg`}
-                aria-hidden
-              >
-                −{f.value}
-              </span>
-            ))}
-          </div>
-        </ArenaScene>
-
-        {foeStats ? (
-          <StatsPanel
-            label={iAmHost ? foeName : hostName}
-            stats={foeStats}
-            side="opponent"
-          />
-        ) : null}
-        </div>
-      </div>
-
-      {room.lastCast ? (
-        <div className="last-cast-block" data-testid="last-cast">
-          <p className="last-cast last-cast--compact" role="status">
-            {room.lastCast.tier ? (
-              <span
-                className={`sd-gem sd-gem--${room.lastCast.tier}`}
-                aria-label={room.lastCast.tier}
-                title={room.lastCast.tier}
-              />
-            ) : null}
-            {castElement ? (
-              <ElementSigil
-                element={castElement}
-                medal
-                className="inline-sigil"
-              />
-            ) : null}
-            {room.lastCast.status === "fizzled"
-              ? room.lastCast.narration
-              : `${room.lastCast.casterName} cast “${room.lastCast.text}” for ${room.lastCast.damage}${
-                  room.lastCast.repeated ? " · Echo! weaker" : ""
-                }`}
-          </p>
-          {room.lastCast.status !== "fizzled" ? (
-            <AnnouncerReveal
-              tier={room.lastCast.tier as SpellTier | null}
-              narration={room.lastCast.narration}
-              element={castElement}
-              revealKey={revealKey}
-            />
-          ) : null}
-        </div>
-      ) : (
-        <p className="last-cast muted" data-testid="last-cast">
-          No spells cast yet.
-        </p>
-      )}
+      <DuelArenaBlock
+        myLabel={iAmHost ? hostName : foeName}
+        foeLabel={iAmHost ? foeName : hostName}
+        myHp={myHp}
+        foeHp={foeHp}
+        maxHp={room.startHp}
+        myStats={myStats}
+        foeStats={foeStats}
+        myPlayerId={me}
+        lastCast={room.lastCast}
+        castElement={presentation.castElement}
+        flash={presentation.flash}
+        shake={presentation.shake}
+        casting={presentation.casting}
+        youState={presentation.youState}
+        foeState={presentation.foeState}
+        setYouState={presentation.setYouState}
+        setFoeState={presentation.setFoeState}
+        impactKind={presentation.impactKind}
+        impactKey={presentation.impactKey}
+        floats={presentation.floats}
+        youRune={presentation.youRune}
+        foeRune={presentation.foeRune}
+        revealKey={presentation.revealKey}
+        foeSpriteKind="rival"
+      />
 
       <form className="cast-form" onSubmit={onCast}>
         <label className="sr-only" htmlFor="room-spell-input">

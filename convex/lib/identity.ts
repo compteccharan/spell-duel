@@ -2,6 +2,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { ConvexError } from "convex/values";
 import type { SpellElementId } from "./elements";
+import { isReservedAiGuestId } from "../ai/rivals";
 import {
   nameKey,
   randomAvatarElement,
@@ -50,22 +51,30 @@ export async function playerByGuest(
 ): Promise<Doc<"players"> | null> {
   const trimmed = guestId.trim();
   if (!trimmed) return null;
-  return await ctx.db
+  if (isReservedAiGuestId(trimmed)) return null;
+  const row = await ctx.db
     .query("players")
     .withIndex("by_guestId", (q) => q.eq("guestId", trimmed))
     .unique();
+  // AI seats must never resolve as acting identities.
+  if (row?.isAi) return null;
+  return row;
 }
 
 /**
  * Acting player for room/practice: auth subject wins; guestId only when
  * signed out. Never trusts a client-sent id when authenticated.
+ * AI seats are never client-resolvable.
  */
 export async function resolveActor(
   ctx: DbCtx,
   guestId: string | undefined,
 ): Promise<Doc<"players"> | null> {
   const authed = await playerByAuth(ctx);
-  if (authed) return authed;
+  if (authed) {
+    if (authed.isAi) return null;
+    return authed;
+  }
   if (!guestId?.trim()) return null;
   return await playerByGuest(ctx, guestId);
 }
@@ -101,12 +110,14 @@ export async function allocateUniqueName(
   }
 
   // .first() tolerates duplicate legacy nameLower rows (.unique() would throw).
+  // AI seats do not occupy the human name pool.
   const taken = async (candidateLower: string) => {
     const row = await ctx.db
       .query("players")
       .withIndex("by_nameLower", (q) => q.eq("nameLower", candidateLower))
       .first();
     if (!row) return false;
+    if (row.isAi) return false;
     if (excludePlayerId && row._id === excludePlayerId) return false;
     return true;
   };
@@ -214,13 +225,24 @@ export async function ensureGuestPlayer(
   if (!trimmedGuest || trimmedGuest.length > 80) {
     throw new ConvexError("Invalid guest id.");
   }
+  if (isReservedAiGuestId(trimmedGuest)) {
+    throw new ConvexError("Invalid guest id.");
+  }
 
   const explicit = opts?.explicit === true;
   const sanitized = sanitizeDisplayName(displayName);
   const name =
     sanitized ?? (explicit ? "Wizard" : randomGuestWizardName());
 
-  const existing = await playerByGuest(ctx, trimmedGuest);
+  // Look up raw row (playerByGuest already rejects AI / reserved ids).
+  const existingRaw = await ctx.db
+    .query("players")
+    .withIndex("by_guestId", (q) => q.eq("guestId", trimmedGuest))
+    .unique();
+  if (existingRaw?.isAi) {
+    throw new ConvexError("Invalid guest id.");
+  }
+  const existing = existingRaw;
   const now = Date.now();
 
   if (existing) {

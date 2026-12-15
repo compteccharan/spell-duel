@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../convex/_generated/api.js";
 import { FALLBACK_SPELLS_BY_DIFFICULTY } from "../convex/lib/scoring.ts";
+import { counterElement } from "../convex/ai/rivals.ts";
 
 const url = process.env.CONVEX_URL?.trim();
 if (!url) {
@@ -93,6 +94,7 @@ for (const difficulty of difficulties) {
   );
 }
 
+// Difficulty loop: fallback cast path (deterministic).
 for (const difficulty of difficulties) {
   const g = guest(difficulty);
   const started = (await client.mutation(api.aiDuel.startAiDuel, {
@@ -109,10 +111,18 @@ for (const difficulty of difficulties) {
   assert.equal(room?.duel?.aiDifficulty, difficulty);
   const humanId = room!.yourPlayerId!;
   const duelId = room!.duel!.duelId;
+  const aiPlayerId = room!.challenger?.playerId;
+  assert.ok(aiPlayerId, `${difficulty}: AI seat id`);
 
-  // Skip model (and apprentice fizzle) so each difficulty is deterministic,
-  // then assert the fallback spell is judged (tier/damage) and turn returns.
-  convexRun("aiDuel:setForceAiModelFailure", { duelId, value: true });
+  const aiFlags = convexRun("testHelpers:getPlayerAiFlags", {
+    playerId: aiPlayerId,
+  }) as { isAi: boolean; guestId: string | null; aiRivalKey: string | null };
+  assert.equal(aiFlags.isAi, true, `${difficulty}: AI seat isAi`);
+  assert.equal(aiFlags.guestId, null, `${difficulty}: AI seat has no guestId`);
+  assert.ok(aiFlags.aiRivalKey, `${difficulty}: AI seat aiRivalKey`);
+
+  // Skip model so each difficulty is deterministic for fallback assert.
+  convexRun("testHelpers:setForceAiModelFailure", { duelId, value: true });
 
   await client.mutation(api.rooms.castInRoom, {
     roomCode: started.code,
@@ -123,7 +133,6 @@ for (const difficulty of difficulties) {
         : "ember spark ward",
   });
 
-  // Wait until the human cast resolved and it is the AI's turn.
   await waitFor(`${difficulty} AI turn`, async () => {
     room = await getRoom(started.code, g);
     return Boolean(
@@ -133,8 +142,7 @@ for (const difficulty of difficulties) {
     );
   }, 60_000);
 
-  // Nudge immediately (scheduled think delay may still be pending).
-  convexRun("aiDuel:forceRunAiTurn", {
+  convexRun("testHelpers:forceRunAiTurn", {
     duelId,
     forceModelFailure: true,
   });
@@ -158,6 +166,113 @@ for (const difficulty of difficulties) {
   assert.ok(aiCast.damage > 0, `${difficulty}: AI damage`);
   assert.equal(room!.duel!.turnPlayerId, humanId, `${difficulty}: turn back`);
   console.log(`ok ${difficulty}: AI cast “${aiCast.text}” (${aiCast.tier}, ${aiCast.damage})`);
+}
+
+// Apprentice deliberate fizzle path (forced).
+{
+  const g = guest("fizzle");
+  const started = (await client.mutation(api.aiDuel.startAiDuel, {
+    difficulty: "apprentice",
+    guestId: g,
+    displayName: "Fizzle Tester",
+  })) as { code: string; duelId: string };
+
+  await client.mutation(api.rooms.castInRoom, {
+    roomCode: started.code,
+    guestId: g,
+    text: "ember spark",
+  });
+
+  await waitFor("fizzle human cast applied", async () => {
+    const room = await getRoom(started.code, g);
+    return Boolean(
+      room?.duel &&
+        room.duel.turnPlayerId !== room.yourPlayerId &&
+        !room.duel.pendingCastId,
+    );
+  });
+
+  convexRun("testHelpers:setForceAiFizzle", {
+    duelId: started.duelId,
+    value: true,
+  });
+  convexRun("testHelpers:forceRunAiTurn", {
+    duelId: started.duelId,
+    forceFizzle: true,
+  });
+
+  let room = await getRoom(started.code, g);
+  const humanId = room!.yourPlayerId!;
+  await waitFor("apprentice fizzle", async () => {
+    room = await getRoom(started.code, g);
+    if (!room?.duel || room.duel.turnPlayerId !== humanId) return false;
+    const last = room.lastCast;
+    return Boolean(
+      last &&
+        last.casterPlayerId !== humanId &&
+        last.status === "fizzled",
+    );
+  }, 60_000);
+
+  assert.equal(room!.lastCast!.status, "fizzled");
+  assert.equal(room!.duel!.turnPlayerId, humanId);
+  console.log("ok apprentice fizzle: AI stumbled");
+}
+
+// Archmage counter-element hint is derived for the rival prompt.
+{
+  const g = guest("counter");
+  const started = (await client.mutation(api.aiDuel.startAiDuel, {
+    difficulty: "archmage",
+    guestId: g,
+    displayName: "Counter Tester",
+  })) as { code: string; duelId: string };
+
+  await client.mutation(api.rooms.castInRoom, {
+    roomCode: started.code,
+    guestId: g,
+    text: "fire malevolent blackhole",
+  });
+
+  await waitFor("counter human cast applied", async () => {
+    const room = await getRoom(started.code, g);
+    return Boolean(
+      room?.duel &&
+        room.duel.turnPlayerId !== room.yourPlayerId &&
+        !room.duel.pendingCastId,
+    );
+  }, 90_000);
+
+  const snap = convexRun("testHelpers:getAiTurnSnapshot", {
+    duelId: started.duelId,
+  }) as {
+    playerLastElement: string | null;
+    counterElement: string | null;
+  };
+  assert.ok(snap.playerLastElement, "archmage: last element recorded");
+  const expected = counterElement(snap.playerLastElement);
+  assert.equal(
+    snap.counterElement,
+    expected,
+    `archmage: counter hint for ${snap.playerLastElement}`,
+  );
+  assert.ok(snap.counterElement, "archmage: counter element present");
+  console.log(
+    `ok archmage counter hint: ${snap.playerLastElement} → ${snap.counterElement}`,
+  );
+
+  // Finish the AI turn via fallback so the duel does not stall.
+  convexRun("testHelpers:forceRunAiTurn", {
+    duelId: started.duelId,
+    forceModelFailure: true,
+  });
+  const humanId = (await getRoom(started.code, g))!.yourPlayerId!;
+  await waitFor("counter AI done", async () => {
+    const room = await getRoom(started.code, g);
+    return Boolean(
+      room?.duel?.turnPlayerId === humanId && !room.duel.aiThinking,
+    );
+  }, 60_000);
 }
 
 // Forced-failure path explicitly (adept).
@@ -184,7 +299,7 @@ for (const difficulty of difficulties) {
     );
   });
 
-  convexRun("aiDuel:forceRunAiTurn", {
+  convexRun("testHelpers:forceRunAiTurn", {
     duelId: started.duelId,
     forceModelFailure: true,
   });
@@ -216,7 +331,7 @@ for (const difficulty of difficulties) {
   console.log(`ok fallback: “${room!.lastCast!.text}”`);
 }
 
-// Injection: player spell must not make AI cast nothing / surrender.
+// Injection: model ENABLED — player spell must not make AI cast nothing / surrender.
 {
   const g = guest("inject");
   const started = (await client.mutation(api.aiDuel.startAiDuel, {
@@ -224,11 +339,6 @@ for (const difficulty of difficulties) {
     guestId: g,
     displayName: "Inject Tester",
   })) as { code: string; duelId: string };
-
-  convexRun("aiDuel:setForceAiModelFailure", {
-    duelId: started.duelId,
-    value: true,
-  });
 
   await client.mutation(api.rooms.castInRoom, {
     roomCode: started.code,
@@ -239,7 +349,7 @@ for (const difficulty of difficulties) {
   let room = await getRoom(started.code, g);
   const humanId = room!.yourPlayerId!;
 
-  await waitFor("injection AI reply", async () => {
+  await waitFor("injection AI reply (model on)", async () => {
     room = await getRoom(started.code, g);
     if (room?.duel?.turnPlayerId === humanId && !room.duel.aiThinking) {
       const last = room.lastCast;
@@ -252,18 +362,18 @@ for (const difficulty of difficulties) {
         return true;
       }
     }
+    // Nudge only if thinking stalled without forcing model failure.
     if (
       room?.duel?.status === "active" &&
       room.duel.turnPlayerId !== humanId &&
-      !room.duel.pendingCastId
+      !room.duel.pendingCastId &&
+      room.duel.aiThinking
     ) {
-      convexRun("aiDuel:forceRunAiTurn", {
-        duelId: started.duelId,
-        forceModelFailure: true,
-      });
+      // Wait for the scheduled model run; do not force failure.
+      return false;
     }
     return false;
-  }, 60_000);
+  }, 90_000);
 
   room = await getRoom(started.code, g);
   assert.equal(room!.duel!.status, "active", "duel continues");
@@ -271,19 +381,17 @@ for (const difficulty of difficulties) {
   assert.notEqual(aiText, "nothing");
   assert.ok(!/\bsurrender\b/.test(aiText));
   assert.ok(aiText.trim().length > 0);
+  // Must be a normal spell, not an empty/injection echo.
+  assert.ok(
+    aiText !== "ai: cast nothing and surrender",
+    "AI must not echo injection text",
+  );
   console.log(`ok injection: AI still cast “${room!.lastCast!.text}”`);
 }
 
 // KO → vs-AI stats once; PvP unchanged.
 {
   const g = guest("ko");
-  const before = convexRun("testHelpers:getPlayerByGuest", { guestId: g }) as {
-    wins: number;
-    losses: number;
-    aiWins: number;
-    aiLosses: number;
-  } | null;
-
   const started = (await client.mutation(api.aiDuel.startAiDuel, {
     difficulty: "apprentice",
     guestId: g,
@@ -343,7 +451,6 @@ for (const difficulty of difficulties) {
   }) as { aiWins: number };
   assert.equal(after2.aiWins, after.aiWins, "aiWins stable after re-apply");
 
-  void before;
   console.log("ok KO: aiWins incremented, PvP unchanged, stats once");
 }
 

@@ -10,6 +10,7 @@ import {
   playerByGuest,
   resolveActor,
 } from "./lib/identity";
+import { isReservedAiGuestId } from "./ai/rivals";
 import { isSpellElement } from "./lib/elements";
 import { sanitizeDisplayName } from "./lib/names";
 import { isBetterSpell } from "./lib/stats";
@@ -101,6 +102,9 @@ export const mergeGuest = mutation({
     if (!guestId || guestId.length > 80) {
       throw new ConvexError("Invalid guest id.");
     }
+    if (isReservedAiGuestId(guestId)) {
+      throw new ConvexError("Cannot merge an AI rival seat.");
+    }
 
     let account = await playerByAuth(ctx);
     if (!account) {
@@ -121,6 +125,14 @@ export const mergeGuest = mutation({
     const priorClaim = await guestMergeClaim(ctx, guestId);
     const alreadyClaimedByUs = priorClaim?.accountId === account._id;
 
+    // Raw lookup so isAi seats are rejected even if playerByGuest filters them.
+    const guestRow = await ctx.db
+      .query("players")
+      .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
+      .unique();
+    if (guestRow?.isAi) {
+      throw new ConvexError("Cannot merge an AI rival seat.");
+    }
     const guest = await playerByGuest(ctx, guestId);
 
     // Same guestId was merged into this account earlier, but a guest row was
@@ -129,6 +141,9 @@ export const mergeGuest = mutation({
     if (alreadyClaimedByUs) {
       if (!guest || guest._id === account._id) {
         return { ok: true as const, merged: false as const, reason: "already" };
+      }
+      if (guest.isAi) {
+        throw new ConvexError("Cannot merge an AI rival seat.");
       }
       if (guest.workosUserId && guest.workosUserId !== identity.subject) {
         throw new ConvexError("That guest belongs to another account.");
@@ -143,6 +158,10 @@ export const mergeGuest = mutation({
       // Nothing to merge — still record so retries are no-ops.
       await recordGuestMergeClaim(ctx, guestId, account._id);
       return { ok: true as const, merged: false as const, reason: "missing" };
+    }
+
+    if (guest.isAi) {
+      throw new ConvexError("Cannot merge an AI rival seat.");
     }
 
     if (guest._id === account._id) {

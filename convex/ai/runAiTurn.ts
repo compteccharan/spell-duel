@@ -32,8 +32,12 @@ type AiTurnResult =
 export const runAiTurn = internalAction({
   args: {
     duelId: v.id("duels"),
+    /** Expected turn epoch; rejects stale scheduled runs. */
+    turnCounter: v.optional(v.number()),
     /** Test-only: skip model and use fallback list. */
     forceModelFailure: v.optional(v.boolean()),
+    /** Test-only: take the deliberate fizzle path. */
+    forceFizzle: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<AiTurnResult> => {
     const snap = await ctx.runQuery(internal.aiDuel.getAiTurnContext, {
@@ -46,16 +50,26 @@ export const runAiTurn = internalAction({
     if (snap.turnPlayerId !== snap.aiPlayerId) {
       return { ok: false, reason: "not-ai-turn" };
     }
+    if (
+      args.turnCounter !== undefined &&
+      snap.turnCounter !== args.turnCounter
+    ) {
+      return { ok: false, reason: "stale-turn" };
+    }
 
+    const turnCounter = snap.turnCounter;
     const difficulty = snap.difficulty as AiDifficulty;
     const forceFailure =
       args.forceModelFailure === true || snap.forceAiModelFailure === true;
+    const forceFizzle =
+      args.forceFizzle === true || snap.forceAiFizzle === true;
 
     // Apprentice: ~15% deliberate fizzle (server RNG, not the model).
     if (
-      !forceFailure &&
-      difficulty === "apprentice" &&
-      Math.random() < APPRENTICE_FIZZLE_CHANCE
+      forceFizzle ||
+      (!forceFailure &&
+        difficulty === "apprentice" &&
+        Math.random() < APPRENTICE_FIZZLE_CHANCE)
     ) {
       return await ctx.runMutation(internal.aiDuel.commitAiCast, {
         duelId: args.duelId,
@@ -63,6 +77,7 @@ export const runAiTurn = internalAction({
         taunt: cannedTaunt("apprentice"),
         fizzle: true,
         engine: "fizzle",
+        turnCounter,
       });
     }
 
@@ -102,6 +117,7 @@ export const runAiTurn = internalAction({
       taunt,
       fizzle: false,
       engine,
+      turnCounter,
     });
   },
 });

@@ -271,6 +271,7 @@ export const judgeCast = internalAction({
       opponentName: string;
       guestId: string | null;
       rateLimitKey: string | null;
+      isAiCaster: boolean;
       normalizedKey: string;
       baseDamage: number;
       duelId: string | null;
@@ -310,15 +311,23 @@ export const judgeCast = internalAction({
         ),
       };
     } else {
-      const budget = await ctx.runMutation(internal.judgement.consumeLlmBudget, {
-        guestId: cast.guestId ?? undefined,
-        rateLimitKey: cast.rateLimitKey ?? undefined,
-      });
+      // AI casts already charged the human LLM budget in runAiTurn.
+      let allowLlm = true;
+      if (!cast.isAiCaster) {
+        const budget = await ctx.runMutation(
+          internal.judgement.consumeLlmBudget,
+          {
+            guestId: cast.guestId ?? undefined,
+            rateLimitKey: cast.rateLimitKey ?? undefined,
+          },
+        );
+        allowLlm = budget.allowLlm;
+      }
       const result = await runJudge(
         cast.text,
         cast.casterName,
         cast.baseDamage,
-        budget.allowLlm,
+        allowLlm,
         opponentName,
       );
       judgement = result.judgement;

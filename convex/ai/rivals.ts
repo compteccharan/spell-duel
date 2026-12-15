@@ -101,9 +101,22 @@ export function cannedTaunt(
   return list[Math.floor(rng() * list.length)]!;
 }
 
-/** Synthetic guest id for an AI players row (stable per rival key). */
-export function aiGuestId(rivalKey: string): string {
+/**
+ * Stable spell `player` key for an AI seat (echo history / ownership).
+ * Not a client-resolvable guest credential — AI rows have no guestId.
+ */
+export function aiSpellPlayerKey(rivalKey: string): string {
   return `ai-rival:${rivalKey}`;
+}
+
+/** True when a client-supplied guestId matches the reserved AI prefix. */
+export function isReservedAiGuestId(guestId: string): boolean {
+  return guestId.trim().toLowerCase().startsWith("ai-rival:");
+}
+
+/** @deprecated Use aiSpellPlayerKey — kept for older call sites during migration. */
+export function aiGuestId(rivalKey: string): string {
+  return aiSpellPlayerKey(rivalKey);
 }
 
 export const AI_THINK_MIN_MS = 1_500;

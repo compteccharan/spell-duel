@@ -23,6 +23,7 @@ import type * as lib_elements from "../lib/elements.js";
 import type * as lib_identity from "../lib/identity.js";
 import type * as lib_names from "../lib/names.js";
 import type * as lib_roomCode from "../lib/roomCode.js";
+import type * as lib_roomDuel from "../lib/roomDuel.js";
 import type * as lib_scoring from "../lib/scoring.js";
 import type * as lib_stats from "../lib/stats.js";
 import type * as lib_tierList from "../lib/tierList.js";
@@ -54,6 +55,7 @@ declare const fullApi: ApiFromModules<{
   "lib/identity": typeof lib_identity;
   "lib/names": typeof lib_names;
   "lib/roomCode": typeof lib_roomCode;
+  "lib/roomDuel": typeof lib_roomDuel;
   "lib/scoring": typeof lib_scoring;
   "lib/stats": typeof lib_stats;
   "lib/tierList": typeof lib_tierList;

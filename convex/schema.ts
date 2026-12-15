@@ -34,6 +34,8 @@ export default defineSchema({
     nameLower: v.optional(v.string()),
     /** Synthetic AI rival seat (never a human account). */
     isAi: v.optional(v.boolean()),
+    /** Stable rival key for AI seats (lookup); never a client guest credential. */
+    aiRivalKey: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
     /** Legacy merge list; idempotency now uses guestMerges. Kept optional for old rows. */
@@ -59,7 +61,8 @@ export default defineSchema({
   })
     .index("by_workosUserId", ["workosUserId"])
     .index("by_guestId", ["guestId"])
-    .index("by_nameLower", ["nameLower"]),
+    .index("by_nameLower", ["nameLower"])
+    .index("by_aiRivalKey", ["aiRivalKey"]),
 
   /**
    * Indexed claim that a browser guestId was merged into an account.
@@ -109,6 +112,11 @@ export default defineSchema({
      * Never set from client mutations.
      */
     forceAiModelFailure: v.optional(v.boolean()),
+    /**
+     * Test-only: next AI turn takes the apprentice fizzle path.
+     * Never set from client mutations.
+     */
+    forceAiFizzle: v.optional(v.boolean()),
     status: v.union(v.literal("active"), v.literal("finished")),
     player1Hp: v.number(),
     player2Hp: v.number(),
