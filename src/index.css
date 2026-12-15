@@ -901,21 +901,11 @@ body {
 
 .announcer-reveal .sd-frame--banner {
   width: min(480px, 100%);
-  min-height: 72px;
-  height: auto;
-  aspect-ratio: unset;
 }
 
 .announcer-reveal .sd-frame--banner > .sd-frame__body {
-  /* In-flow (grid cell) so 160-char narration grows the banner past 72px. */
-  position: relative;
-  inset: auto;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
+  /* Announcer uses rem vertical padding so long narration stays readable. */
   padding: 0.55rem 13%;
-  align-items: center;
-  justify-content: center;
 }
 
 .announcer-reveal .cast-narration {
