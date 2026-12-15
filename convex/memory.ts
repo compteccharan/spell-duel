@@ -175,6 +175,25 @@ async function searchOneNamespace(
   return snippetsFromSearchResults(response.results ?? [], RECALL_LIMIT);
 }
 
+/** Bound the whole multi-namespace recall — never stack per-namespace waits. */
+async function withRecallTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error("supermemory-recall-timeout");
+          err.name = "SupermemoryTimeoutError";
+          reject(err);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Recall top memories for a caster (account + bounded merged guest namespaces).
  * Always resolves; empty on failure/timeout.
@@ -236,22 +255,33 @@ export const recallPlayerMemories = internalAction({
     ];
 
     try {
+      // Search primary + merged guest namespaces in parallel under ONE wall-clock budget.
+      const settled = await withRecallTimeout(
+        Promise.all(
+          tags.map(async (tag) => {
+            try {
+              const found = await searchOneNamespace(client, tag, query);
+              return { found, reason: found.length ? ("ok" as const) : ("empty" as const) };
+            } catch (err) {
+              const reason =
+                err instanceof Error && err.name === "SupermemoryTimeoutError"
+                  ? ("timeout" as const)
+                  : ("error" as const);
+              return { found: [] as string[], reason };
+            }
+          }),
+        ),
+        RECALL_TIMEOUT_MS,
+      );
+
       const collected: string[] = [];
       let lastReason = "empty";
-      for (const tag of tags) {
-        try {
-          const found = await searchOneNamespace(client, tag, query);
-          for (const s of found) {
-            if (!collected.includes(s)) collected.push(s);
-          }
-          if (found.length) lastReason = "ok";
-        } catch (err) {
-          lastReason =
-            err instanceof Error && err.name === "SupermemoryTimeoutError"
-              ? "timeout"
-              : "error";
-          // Continue other namespaces; overall failure only if nothing gathered.
+      for (const row of settled) {
+        for (const s of row.found) {
+          if (!collected.includes(s)) collected.push(s);
         }
+        if (row.reason === "ok") lastReason = "ok";
+        else if (lastReason !== "ok") lastReason = row.reason;
         if (collected.length >= RECALL_LIMIT) break;
       }
 

@@ -80,26 +80,114 @@ function buildUserPrompt(
   spellText: string,
   casterName: string,
   opponentName: string,
-  memorySnippets: string[] = [],
 ): string {
-  return buildJudgeUserPrompt(spellText, casterName, opponentName, memorySnippets, {
+  return buildJudgeUserPrompt(spellText, casterName, opponentName, {
     casterToken: CASTER_TOKEN,
     opponentToken: OPPONENT_TOKEN,
   });
 }
 
+/** Slice a JSON object out of model text (or pass objects through). */
+function parseJsonPayload(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const trimmed = raw.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  return JSON.parse(trimmed.slice(start, end + 1));
+}
+
 function parseJudgement(raw: unknown): Judgement | null {
   try {
-    if (typeof raw === "string") {
-      const trimmed = raw.trim();
-      const start = trimmed.indexOf("{");
-      const end = trimmed.lastIndexOf("}");
-      if (start < 0 || end <= start) return null;
-      raw = JSON.parse(trimmed.slice(start, end + 1));
-    }
-    const parsed = judgementSchema.safeParse(raw);
+    const parsed = judgementSchema.safeParse(parseJsonPayload(raw));
     return parsed.success ? parsed.data : null;
   } catch {
+    return null;
+  }
+}
+
+function extractGenAIText(response: {
+  text?: unknown;
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+}): string {
+  if (typeof response.text === "string") return response.text;
+  if (Array.isArray(response.candidates)) {
+    return String(
+      response.candidates[0]?.content?.parts
+        ?.map((p) => p.text ?? "")
+        .join("") ?? "",
+    );
+  }
+  return "";
+}
+
+type StructuredEngineOpts<T> = {
+  agentId: string;
+  agentName: string;
+  instructions: string;
+  prompt: string;
+  /** Zod schema for structured output (may differ from parsed `T`). */
+  schema: z.ZodTypeAny;
+  timeoutMs: number;
+  maxOutputTokens: number;
+  temperature?: number;
+  parse: (raw: unknown) => T | null;
+  logLabel: string;
+};
+
+async function generateWithMastra<T>(
+  opts: StructuredEngineOpts<T>,
+): Promise<T | null> {
+  try {
+    const agent = new Agent({
+      id: opts.agentId,
+      name: opts.agentName,
+      instructions: opts.instructions,
+      model: MODEL_ID,
+    });
+    const result = await withTimeout(
+      agent.generate(opts.prompt, {
+        structuredOutput: { schema: opts.schema },
+        modelSettings: {
+          temperature: opts.temperature ?? 0.7,
+          maxOutputTokens: opts.maxOutputTokens,
+        },
+      }),
+      opts.timeoutMs,
+    );
+    const object =
+      (result as { object?: unknown }).object ??
+      (result as { text?: string }).text;
+    return opts.parse(object);
+  } catch (err) {
+    console.error(`${opts.logLabel} (mastra) failed`, err);
+    return null;
+  }
+}
+
+async function generateWithGoogleGenAI<T>(
+  opts: StructuredEngineOpts<T>,
+): Promise<T | null> {
+  try {
+    const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    if (!apiKey) return null;
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: GENAI_MODEL,
+        contents: opts.prompt,
+        config: {
+          systemInstruction: opts.instructions,
+          temperature: opts.temperature ?? 0.7,
+          maxOutputTokens: opts.maxOutputTokens,
+          responseMimeType: "application/json",
+        },
+      }),
+      opts.timeoutMs,
+    );
+    return opts.parse(extractGenAIText(response));
+  } catch (err) {
+    console.error(`${opts.logLabel} (genai) failed`, err);
     return null;
   }
 }
@@ -137,41 +225,34 @@ function fallbackJudgement(
   };
 }
 
+function judgeEngineOpts(
+  spellText: string,
+  casterName: string,
+  opponentName: string,
+  timeoutMs: number,
+): StructuredEngineOpts<Judgement> {
+  return {
+    agentId: "spell-duel-judge",
+    agentName: "Spell Duel Judge",
+    instructions: SYSTEM_INSTRUCTIONS,
+    prompt: buildUserPrompt(spellText, casterName, opponentName),
+    schema: judgementSchema,
+    timeoutMs,
+    maxOutputTokens: 220,
+    parse: parseJudgement,
+    logLabel: "judge",
+  };
+}
+
 async function judgeWithMastra(
   spellText: string,
   casterName: string,
   opponentName: string,
   timeoutMs: number,
-  memorySnippets: string[],
 ): Promise<Judgement | null> {
-  try {
-    const agent = new Agent({
-      id: "spell-duel-judge",
-      name: "Spell Duel Judge",
-      instructions: SYSTEM_INSTRUCTIONS,
-      model: MODEL_ID,
-    });
-    const result = await withTimeout(
-      agent.generate(
-        buildUserPrompt(spellText, casterName, opponentName, memorySnippets),
-        {
-          structuredOutput: { schema: judgementSchema },
-          modelSettings: {
-            temperature: 0.7,
-            maxOutputTokens: 220,
-          },
-        },
-      ),
-      timeoutMs,
-    );
-    const object =
-      (result as { object?: unknown }).object ??
-      (result as { text?: string }).text;
-    return parseJudgement(object);
-  } catch (err) {
-    console.error("Mastra judge failed; trying @google/genai if time remains", err);
-    return null;
-  }
+  return generateWithMastra(
+    judgeEngineOpts(spellText, casterName, opponentName, timeoutMs),
+  );
 }
 
 async function judgeWithGoogleGenAI(
@@ -179,45 +260,10 @@ async function judgeWithGoogleGenAI(
   casterName: string,
   opponentName: string,
   timeoutMs: number,
-  memorySnippets: string[],
 ): Promise<Judgement | null> {
-  try {
-    const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    if (!apiKey) return null;
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: GENAI_MODEL,
-        contents: buildUserPrompt(
-          spellText,
-          casterName,
-          opponentName,
-          memorySnippets,
-        ),
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTIONS,
-          temperature: 0.7,
-          maxOutputTokens: 220,
-          responseMimeType: "application/json",
-        },
-      }),
-      timeoutMs,
-    );
-    const text =
-      typeof response.text === "string"
-        ? response.text
-        : Array.isArray(response.candidates)
-          ? String(
-              response.candidates[0]?.content?.parts
-                ?.map((p: { text?: string }) => p.text ?? "")
-                .join("") ?? "",
-            )
-          : "";
-    return parseJudgement(text);
-  } catch (err) {
-    console.error("@google/genai judge failed", err);
-    return null;
-  }
+  return generateWithGoogleGenAI(
+    judgeEngineOpts(spellText, casterName, opponentName, timeoutMs),
+  );
 }
 
 async function runJudge(
@@ -226,7 +272,6 @@ async function runJudge(
   base: number,
   allowLlm: boolean,
   opponentName: string,
-  memorySnippets: string[] = [],
   deadlineMs?: number,
 ): Promise<{ judgement: Judgement; engine: string }> {
   if (!allowLlm) {
@@ -244,7 +289,6 @@ async function runJudge(
       casterName,
       opponentName,
       mastraMs,
-      memorySnippets,
     );
     if (mastra) {
       return {
@@ -261,7 +305,6 @@ async function runJudge(
       casterName,
       opponentName,
       remaining,
-      memorySnippets,
     );
     if (genai) {
       return {
@@ -279,14 +322,7 @@ async function runJudge(
 
 function parseNarrationOnly(raw: unknown): string | null {
   try {
-    if (typeof raw === "string") {
-      const trimmed = raw.trim();
-      const start = trimmed.indexOf("{");
-      const end = trimmed.lastIndexOf("}");
-      if (start < 0 || end <= start) return null;
-      raw = JSON.parse(trimmed.slice(start, end + 1));
-    }
-    const parsed = narrationOnlySchema.safeParse(raw);
+    const parsed = narrationOnlySchema.safeParse(parseJsonPayload(raw));
     return parsed.success ? parsed.data.narration : null;
   } catch {
     return null;
@@ -313,64 +349,28 @@ async function personalizeNarrationWithMemory(
     { casterToken: CASTER_TOKEN, opponentToken: OPPONENT_TOKEN },
   );
 
+  const narrOpts = (ms: number): StructuredEngineOpts<string> => ({
+    agentId: "spell-duel-narration-memory",
+    agentName: "Spell Duel Narration",
+    instructions: NARRATION_MEMORY_INSTRUCTIONS,
+    prompt,
+    schema: narrationOnlySchema,
+    timeoutMs: ms,
+    maxOutputTokens: 120,
+    parse: parseNarrationOnly,
+    logLabel: "memory narration",
+  });
+
   const narrDeadline = Date.now() + timeoutMs;
-  try {
-    const agent = new Agent({
-      id: "spell-duel-narration-memory",
-      name: "Spell Duel Narration",
-      instructions: NARRATION_MEMORY_INSTRUCTIONS,
-      model: MODEL_ID,
-    });
-    const result = await withTimeout(
-      agent.generate(prompt, {
-        structuredOutput: { schema: narrationOnlySchema },
-        modelSettings: { temperature: 0.7, maxOutputTokens: 120 },
-      }),
-      Math.max(0, narrDeadline - Date.now()),
-    );
-    const object =
-      (result as { object?: unknown }).object ??
-      (result as { text?: string }).text;
-    const narr = parseNarrationOnly(object);
-    if (narr) return fillCaster(narr, casterName, opponentName);
-  } catch (err) {
-    console.error("memory narration (mastra) failed", err);
-  }
+  const mastraNarr = await generateWithMastra(
+    narrOpts(Math.max(0, narrDeadline - Date.now())),
+  );
+  if (mastraNarr) return fillCaster(mastraNarr, casterName, opponentName);
 
   const remaining = narrDeadline - Date.now();
   if (remaining < MIN_ENGINE_MS) return null;
-  try {
-    const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    if (!apiKey) return null;
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: GENAI_MODEL,
-        contents: prompt,
-        config: {
-          systemInstruction: NARRATION_MEMORY_INSTRUCTIONS,
-          temperature: 0.7,
-          maxOutputTokens: 120,
-          responseMimeType: "application/json",
-        },
-      }),
-      remaining,
-    );
-    const text =
-      typeof response.text === "string"
-        ? response.text
-        : Array.isArray(response.candidates)
-          ? String(
-              response.candidates[0]?.content?.parts
-                ?.map((p: { text?: string }) => p.text ?? "")
-                .join("") ?? "",
-            )
-          : "";
-    const narr = parseNarrationOnly(text);
-    if (narr) return fillCaster(narr, casterName, opponentName);
-  } catch (err) {
-    console.error("memory narration (genai) failed", err);
-  }
+  const genaiNarr = await generateWithGoogleGenAI(narrOpts(remaining));
+  if (genaiNarr) return fillCaster(genaiNarr, casterName, opponentName);
   return null;
 }
 
@@ -506,13 +506,13 @@ export const judgeCast = internalAction({
           ? Date.now() +
             Math.max(MIN_ENGINE_MS, remainingForScore - NARRATION_RESERVE_MS)
           : deadline;
+      // Score without memory — history is narration-only after this.
       const result = await runJudge(
         cast.text,
         cast.casterName,
         cast.baseDamage,
         allowLlm,
         opponentName,
-        [], // never feed history into scoring
         scoreDeadline,
       );
       judgement = result.judgement;
