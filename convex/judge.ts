@@ -292,6 +292,7 @@ export const judgeCast = internalAction({
       casterName: string;
       opponentName: string;
       guestId: string | null;
+      rateLimitKey: string | null;
       normalizedKey: string;
       baseDamage: number;
       duelId: string | null;
@@ -333,6 +334,7 @@ export const judgeCast = internalAction({
     } else {
       const budget = await ctx.runMutation(internal.judgement.consumeLlmBudget, {
         guestId: cast.guestId ?? undefined,
+        rateLimitKey: cast.rateLimitKey ?? undefined,
       });
       const result = await runJudge(
         cast.text,

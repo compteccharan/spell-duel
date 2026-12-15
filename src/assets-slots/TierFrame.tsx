@@ -30,7 +30,7 @@ export function TierFrame({
         .join(" ")}
       data-asset="tier-frame"
       data-tier={key}
-      data-testid="tier-badge"
+      {...(small ? {} : { "data-testid": "tier-badge" })}
       role="img"
       aria-label={children != null ? undefined : key}
     >

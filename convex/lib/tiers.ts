@@ -160,9 +160,29 @@ function wholeWordPresent(text: string, needle: string): boolean {
   ).test(text);
 }
 
+/** Unsuffixed stem ("Name #03" / legacy "Name#03"), or null when none. */
+function nameStem(displayName: string): string | null {
+  const trimmed = displayName.trim();
+  if (!trimmed) return null;
+  const stem = trimmed.replace(/ ?#\d{2,4}$/, "").trimEnd();
+  if (!stem || stem === trimmed) return null;
+  return stem;
+}
+
+/** Full name + unsuffixed stem ("Name #03" / legacy "Name#03"). */
+function nameMatchVariants(displayName: string): string[] {
+  const trimmed = displayName.trim();
+  if (!trimmed) return [];
+  const out = [trimmed];
+  const stem = nameStem(trimmed);
+  if (stem) out.push(stem);
+  return out;
+}
+
 /**
- * Cache form: keep {caster} if present; otherwise replace only whole-word,
- * Unicode-aware, case-sensitive occurrences of the exact caster name.
+ * Cache form: keep {caster} if present; otherwise replace whole-word
+ * Unicode-aware, case-sensitive occurrences of the caster name and its
+ * unsuffixed stem (so "CacheHost #03" still scrubs "CacheHost").
  */
 export function narrationTemplateFromLine(
   narration: string,
@@ -170,7 +190,11 @@ export function narrationTemplateFromLine(
 ): string {
   if (!casterName) return narration;
   if (narration.includes(CASTER_TOKEN)) return narration;
-  return wholeWordReplace(narration, casterName, CASTER_TOKEN);
+  let line = narration;
+  for (const variant of nameMatchVariants(casterName)) {
+    line = wholeWordReplace(line, variant, CASTER_TOKEN);
+  }
+  return line;
 }
 
 /**
@@ -189,8 +213,8 @@ export function ensureCasterPlaceholder(
 }
 
 /**
- * Cache form: replace whole-word opponent name and the Practice literal
- * "the Dummy" with {opponent}.
+ * Cache form: replace whole-word opponent name (and unsuffixed stem) and the
+ * Practice literal "the Dummy" with {opponent}.
  */
 export function narrationTemplateFromOpponentLine(
   narration: string,
@@ -198,7 +222,9 @@ export function narrationTemplateFromOpponentLine(
 ): string {
   let line = narration;
   if (opponentName && opponentName !== DEFAULT_OPPONENT_NAME) {
-    line = wholeWordReplace(line, opponentName, OPPONENT_TOKEN);
+    for (const variant of nameMatchVariants(opponentName)) {
+      line = wholeWordReplace(line, variant, OPPONENT_TOKEN);
+    }
   }
   line = line.replace(/\bthe Dummy\b/gi, OPPONENT_TOKEN);
   return line;
@@ -212,19 +238,65 @@ export function ensureOpponentPlaceholder(
   return narrationTemplateFromOpponentLine(narration, opponentName);
 }
 
+/**
+ * Map caster + opponent display names to {caster}/{opponent} together.
+ * Full names first; stem scrub only when stems are not shared (avoids turning
+ * "Ember Whisper #02" into "{caster} #02" before the opponent pass).
+ */
+export function narrationWithNamePlaceholders(
+  narration: string,
+  casterName: string,
+  opponentName: string,
+): string {
+  let line = narration;
+  const caster = casterName.trim();
+  const opponent =
+    opponentName.trim() && opponentName !== DEFAULT_OPPONENT_NAME
+      ? opponentName.trim()
+      : "";
+
+  if (caster && !line.includes(CASTER_TOKEN)) {
+    line = wholeWordReplace(line, caster, CASTER_TOKEN);
+  }
+  if (opponent) {
+    line = wholeWordReplace(line, opponent, OPPONENT_TOKEN);
+  }
+
+  const casterStem = caster ? nameStem(caster) : null;
+  const opponentStem = opponent ? nameStem(opponent) : null;
+  const stemsAmbiguous =
+    !!casterStem && !!opponentStem && casterStem === opponentStem;
+
+  if (!stemsAmbiguous) {
+    if (casterStem) {
+      line = wholeWordReplace(line, casterStem, CASTER_TOKEN);
+    }
+    if (opponentStem) {
+      line = wholeWordReplace(line, opponentStem, OPPONENT_TOKEN);
+    }
+  }
+
+  line = line.replace(/\bthe Dummy\b/gi, OPPONENT_TOKEN);
+
+  if (caster && !line.includes(CASTER_TOKEN)) {
+    line = `${CASTER_TOKEN} ${line}`.replace(/\s+/g, " ").trim();
+  }
+  return line;
+}
+
 /** True when a real name / Dummy literal remains after placeholder conversion. */
 export function hasUnmappedNameLeftover(
   template: string,
   casterName: string,
   opponentName: string,
 ): boolean {
-  if (wholeWordPresent(template, casterName)) return true;
-  if (
-    opponentName &&
-    opponentName !== DEFAULT_OPPONENT_NAME &&
-    wholeWordPresent(template, opponentName)
-  ) {
-    return true;
+  for (const variant of nameMatchVariants(casterName)) {
+    if (wholeWordPresent(template, variant)) return true;
+  }
+  if (opponentName && opponentName !== DEFAULT_OPPONENT_NAME) {
+    for (const variant of nameMatchVariants(opponentName)) {
+      if (wholeWordPresent(template, variant)) return true;
+    }
   }
   if (/\bthe Dummy\b/i.test(template)) return true;
   return false;
@@ -239,8 +311,11 @@ export function toCacheNarrationTemplate(
   casterName: string,
   opponentName: string,
 ): string | null {
-  let template = ensureCasterPlaceholder(narration, casterName);
-  template = ensureOpponentPlaceholder(template, opponentName);
+  const template = narrationWithNamePlaceholders(
+    narration,
+    casterName,
+    opponentName,
+  );
   if (hasUnmappedNameLeftover(template, casterName, opponentName)) {
     return null;
   }
@@ -264,17 +339,14 @@ export function fillNarrationTemplate(
   return sanitizeNarration(withOpponent, casterName);
 }
 
-/** ensureCaster/Opponent placeholders + fillNarrationTemplate in one step. */
+/** Name placeholders + fillNarrationTemplate in one step. */
 export function fillCaster(
   narration: string,
   casterName: string,
   opponentName: string = DEFAULT_OPPONENT_NAME,
 ): string {
   return fillNarrationTemplate(
-    ensureOpponentPlaceholder(
-      ensureCasterPlaceholder(narration, casterName),
-      opponentName,
-    ),
+    narrationWithNamePlaceholders(narration, casterName, opponentName),
     casterName,
     opponentName,
   );

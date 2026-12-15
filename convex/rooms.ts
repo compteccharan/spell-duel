@@ -13,9 +13,14 @@ import {
   type PlayerStats,
 } from "./lib/duel";
 import { isValidRoomCode, makeRoomCode } from "./lib/roomCode";
+import {
+  ensureActorPlayer,
+  rateLimitKeyForPlayer,
+  resolveActor,
+} from "./lib/identity";
+import { applyDuelStatsOnce } from "./lib/stats";
 
 const MAX_CODE_ATTEMPTS = 12;
-const DEFAULT_DISPLAY_NAME = "Wizard";
 
 /*
  * Turn model: ALTERNATING — host first on the opening duel; rematch goes first
@@ -25,58 +30,16 @@ const DEFAULT_DISPLAY_NAME = "Wizard";
  *
  * Casts are pending → AI judge action → applyJudgement. A 20s turnDeadline
  * fizzles the turn if the counter is unchanged; pending judgement pauses it.
+ *
+ * Identity: signed-in users are resolved from ctx.auth (guestId ignored);
+ * guests keep using guestId.
  */
-
-async function ensurePlayer(
-  ctx: MutationCtx,
-  guestId: string,
-  displayName: string,
-  opts?: { explicit?: boolean },
-): Promise<Id<"players">> {
-  const trimmedGuest = guestId.trim();
-  if (!trimmedGuest || trimmedGuest.length > 80) {
-    throw new ConvexError("Invalid guest id.");
-  }
-  const name = displayName.trim().slice(0, 40) || DEFAULT_DISPLAY_NAME;
-  // Lobby create/join (explicit) may set or clear a custom name, including
-  // back to the default. Automatic rejoin must not wipe a saved name.
-  const explicit = opts?.explicit === true;
-
-  const existing = await ctx.db
-    .query("players")
-    .withIndex("by_guestId", (q) => q.eq("guestId", trimmedGuest))
-    .unique();
-
-  if (existing) {
-    if (explicit && existing.displayName !== name) {
-      await ctx.db.patch(existing._id, { displayName: name });
-    }
-    return existing._id;
-  }
-
-  return await ctx.db.insert("players", {
-    displayName: name,
-    isGuest: true,
-    guestId: trimmedGuest,
-    createdAt: Date.now(),
-  });
-}
 
 async function roomByCode(ctx: QueryCtx | MutationCtx, code: string) {
   const normalized = code.trim().toUpperCase();
   return await ctx.db
     .query("rooms")
     .withIndex("by_code", (q) => q.eq("code", normalized))
-    .unique();
-}
-
-async function playerByGuest(
-  ctx: QueryCtx | MutationCtx,
-  guestId: string,
-): Promise<Doc<"players"> | null> {
-  return await ctx.db
-    .query("players")
-    .withIndex("by_guestId", (q) => q.eq("guestId", guestId.trim()))
     .unique();
 }
 
@@ -123,13 +86,16 @@ function rematchFirstPlayer(prev: Doc<"duels">): Id<"players"> {
 /** Create a waiting room with a short shareable code. */
 export const createRoom = mutation({
   args: {
-    guestId: v.string(),
+    guestId: v.optional(v.string()),
     displayName: v.string(),
   },
   handler: async (ctx, args) => {
-    const hostPlayerId = await ensurePlayer(ctx, args.guestId, args.displayName, {
-      explicit: true,
-    });
+    const hostPlayerId = await ensureActorPlayer(
+      ctx,
+      args.guestId,
+      args.displayName,
+      { explicit: true },
+    );
 
     for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
       const code = makeRoomCode((max) => Math.floor(Math.random() * max));
@@ -156,7 +122,7 @@ export const createRoom = mutation({
 export const joinRoom = mutation({
   args: {
     code: v.string(),
-    guestId: v.string(),
+    guestId: v.optional(v.string()),
     displayName: v.string(),
     // Lobby join sets true so a submitted name (incl. Wizard/empty→default)
     // updates the stored player. RoomScreen auto-rejoin omits / passes false.
@@ -179,23 +145,30 @@ export const joinRoom = mutation({
     const explicit = args.explicit === true;
 
     // Cheap idempotent re-entry when RoomScreen mounts after Lobby already joined.
-    const seated = await playerByGuest(ctx, args.guestId);
+    const seated = await resolveActor(ctx, args.guestId);
     if (seated && room.hostPlayerId === seated._id) {
       if (explicit) {
-        await ensurePlayer(ctx, args.guestId, args.displayName, { explicit: true });
+        await ensureActorPlayer(ctx, args.guestId, args.displayName, {
+          explicit: true,
+        });
       }
       return { code: room.code, role: "host" as const };
     }
     if (seated && room.challengerPlayerId === seated._id) {
       if (explicit) {
-        await ensurePlayer(ctx, args.guestId, args.displayName, { explicit: true });
+        await ensureActorPlayer(ctx, args.guestId, args.displayName, {
+          explicit: true,
+        });
       }
       return { code: room.code, role: "challenger" as const };
     }
 
-    const playerId = await ensurePlayer(ctx, args.guestId, args.displayName, {
-      explicit,
-    });
+    const playerId = await ensureActorPlayer(
+      ctx,
+      args.guestId,
+      args.displayName,
+      { explicit },
+    );
 
     if (room.challengerPlayerId || room.status === "ready") {
       throw new ConvexError("Room is full.");
@@ -215,7 +188,7 @@ export const joinRoom = mutation({
 export const getRoom = query({
   args: {
     code: v.string(),
-    guestId: v.string(),
+    guestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const room = await roomByCode(ctx, args.code);
@@ -226,7 +199,7 @@ export const getRoom = query({
       ? await ctx.db.get(room.challengerPlayerId)
       : null;
 
-    const me = await playerByGuest(ctx, args.guestId);
+    const me = await resolveActor(ctx, args.guestId);
     const yourPlayerId =
       me &&
       (me._id === room.hostPlayerId || me._id === room.challengerPlayerId)
@@ -314,10 +287,18 @@ export const getRoom = query({
       yourPlayerId,
       closedByPlayerId: room.closedByPlayerId ?? null,
       host: host
-        ? { playerId: host._id, displayName: host.displayName }
+        ? {
+            playerId: host._id,
+            displayName: host.displayName,
+            avatar: host.avatar ?? null,
+          }
         : null,
       challenger: challenger
-        ? { playerId: challenger._id, displayName: challenger.displayName }
+        ? {
+            playerId: challenger._id,
+            displayName: challenger.displayName,
+            avatar: challenger.avatar ?? null,
+          }
         : null,
       duel: duel
         ? {
@@ -356,7 +337,7 @@ export const getRoom = query({
 export const castInRoom = mutation({
   args: {
     roomCode: v.string(),
-    guestId: v.string(),
+    guestId: v.optional(v.string()),
     text: v.string(),
   },
   handler: async (ctx, args) => {
@@ -379,7 +360,7 @@ export const castInRoom = mutation({
       throw new ConvexError("No active duel.");
     }
 
-    const caster = await playerByGuest(ctx, args.guestId);
+    const caster = await resolveActor(ctx, args.guestId);
     if (!caster) {
       throw new ConvexError("You are not in this room.");
     }
@@ -422,11 +403,13 @@ export const castInRoom = mutation({
         ? duel.turnDeadline - TURN_MS
         : duel.startedAt;
     const castTimeMs = Math.max(0, now - turnStartedAt);
+    const rlKey = rateLimitKeyForPlayer(caster);
 
     const spellId = await ctx.db.insert("spells", {
       text,
-      player: caster.guestId ?? String(caster._id),
+      player: rlKey,
       guestId: caster.guestId ?? args.guestId,
+      rateLimitKey: rlKey,
       casterName: caster.displayName,
       damage: 0,
       createdAt: now,
@@ -465,7 +448,7 @@ export const castInRoom = mutation({
 export const rematch = mutation({
   args: {
     roomCode: v.string(),
-    guestId: v.string(),
+    guestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const room = await roomByCode(ctx, args.roomCode);
@@ -479,7 +462,7 @@ export const rematch = mutation({
       throw new ConvexError("Waiting for opponent.");
     }
 
-    const player = await playerByGuest(ctx, args.guestId);
+    const player = await resolveActor(ctx, args.guestId);
     if (
       !player ||
       (room.hostPlayerId !== player._id &&
@@ -513,14 +496,14 @@ export const rematch = mutation({
 export const leaveRoom = mutation({
   args: {
     roomCode: v.string(),
-    guestId: v.string(),
+    guestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const room = await roomByCode(ctx, args.roomCode);
     if (!room) return { ok: true as const };
     if (room.status === "closed") return { ok: true as const };
 
-    const player = await playerByGuest(ctx, args.guestId);
+    const player = await resolveActor(ctx, args.guestId);
     if (!player) return { ok: true as const };
 
     const isHost = room.hostPlayerId === player._id;
@@ -540,6 +523,7 @@ export const leaveRoom = mutation({
             pendingCastId: undefined,
             turnDeadline: undefined,
           });
+          await applyDuelStatsOnce(ctx, duel._id);
         }
       }
     }

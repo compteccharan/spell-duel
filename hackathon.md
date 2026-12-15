@@ -2,22 +2,23 @@
 
 - **Project:** Spell Duel
 - **Event:** Build Break
-- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, and live 1v1 rooms with shareable codes, alternating turns, and a 20s turn timer.
+- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, live 1v1 rooms, and WorkOS AuthKit accounts with guest play + merge.
 - **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
 - **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
-- **Partner stack:** convex, mastra, sentry
-- **Convex features:** schema, indexes, query, mutation, actions, internal functions, scheduled functions, realtime queries
-- **Auth:** none
+- **Partner stack:** convex, workos, mastra, sentry
+- **Convex features:** schema, indexes, query, mutation, actions, internal functions, scheduled functions, realtime queries, auth
+- **Auth:** WorkOS
 - **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T10:00:00Z
+- **Last updated:** 2026-12-15T11:30:00Z
 
 ## Partner evidence
 
-- **Convex:** schema with players/rooms/duels/spells/judgements/rateLimits, health query, cast + live room mutations/queries, AI judge action + apply/fizzle/watchdog internals, scheduler for judge and turn timer (`convex/schema.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/lib/scoring.ts`, `convex/lib/duel.ts`)
+- **Convex:** schema with players/rooms/duels/spells/judgements/rateLimits/matchHistory, health query, cast + live room mutations/queries, AI judge action + apply/fizzle/watchdog internals, scheduler for judge and turn timer, AuthKit JWT validation (`convex/schema.ts`, `convex/auth.config.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/players.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/lib/scoring.ts`, `convex/lib/duel.ts`)
+- **WorkOS:** AuthKit sign-in via `@workos-inc/authkit-react` + `ConvexProviderWithAuthKit`, server-verified identity with `ctx.auth` / `convex/auth.config.ts` customJwt providers; staging environment id `environment_01M9VSP7ZMSEZ1G7XT0CE96HBA` (`src/main.tsx`, `convex/auth.config.ts`, `convex/players.ts`, `package.json`)
 - **Mastra:** Spell Duel Judge Agent with structured JSON output and Gemini model routing (`convex/judge.ts`, `package.json`)
 - **Sentry:** browser tracing, session replay, and React 19 error handlers via Sentry.init (`src/main.tsx`, `package.json`)
 
@@ -50,3 +51,6 @@ Session 4 — AI spell judge + game feel. Mastra Agent on Gemini Flash-Lite judg
 
 ### 2026-12-15 - working tree
 Session 5 — art + audio pack wired into Practice and rooms. Parallax `public/art` arena scene, pixel wizard/dummy/rival sprites (idle/cast/hit/KO), rune circles, tier banner announcer + sigil medallions, element impact FX, HP frames, countdown ring timer, mute toggle, and live Web Audio via `src/audio/sfx.ts` (cast/reveal/impact/ticks/ambient/victory). Room narration uses the rival’s display name instead of “the Dummy”; TurnTimer clamps remaining after the judging pause. Generators: `art/gen_art.py`, `audio/gen_audio.py`. Convex features: internal query context for opponent name (`convex/judgement.ts`, `convex/lib/tiers.ts`, `convex/judge.ts`, `src/assets-slots/`, `src/DuelScreen.tsx`, `src/RoomScreen.tsx`, `src/components/`).
+
+### 2026-12-15 - working tree
+Session 6 — real accounts with WorkOS AuthKit while guest play keeps working. `AuthKitProvider` + `ConvexProviderWithAuthKit` (devMode for localStorage refresh tokens without a custom auth domain), `/callback` + Vercel SPA rewrites, header sign-in/out + profile. `ensureAccount` / `mergeGuest` / `getProfile` with server identity from `ctx.auth`; rate limits key on WorkOS subject when signed in; duel-finish stats once via `statsAppliedAt`. UI: compact last-cast gem, arena-aligned stats, brighter Cast button. Checks: `scripts/check-accounts.mts`. Convex features: auth, schema, mutations, queries (`convex/auth.config.ts`, `convex/players.ts`, `convex/rooms.ts`, `convex/spells.ts`, `convex/lib/identity.ts`, `convex/lib/stats.ts`, `src/main.tsx`, `src/ProfileScreen.tsx`, `vercel.json`).

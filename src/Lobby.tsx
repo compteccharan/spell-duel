@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
-import { getGuestId } from "./lib/guest";
+import { getGuestId, sanitizeClientName } from "./lib/guest";
 import { errorMessage } from "./lib/ui";
+import AuthBar from "./components/AuthBar";
 import MuteToggle from "./components/MuteToggle";
 import { playUiClick } from "./audio/sfx";
 
@@ -11,6 +12,7 @@ type Props = {
   onDisplayNameChange: (name: string) => void;
   onPractice: () => void;
   onEnterRoom: (code: string) => void;
+  onProfile: () => void;
 };
 
 export default function Lobby({
@@ -18,6 +20,7 @@ export default function Lobby({
   onDisplayNameChange,
   onPractice,
   onEnterRoom,
+  onProfile,
 }: Props) {
   const createRoom = useMutation(api.rooms.createRoom);
   const joinRoom = useMutation(api.rooms.joinRoom);
@@ -26,12 +29,20 @@ export default function Lobby({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Keep raw input while typing; sanitize on blur / submit only. */
+  function commitDisplayName(): string {
+    const next = sanitizeClientName(displayName) || displayName;
+    if (next !== displayName) onDisplayNameChange(next);
+    return next;
+  }
+
   async function onCreate() {
     playUiClick();
+    const name = commitDisplayName();
     setBusy(true);
     setError(null);
     try {
-      const { code } = await createRoom({ guestId, displayName });
+      const { code } = await createRoom({ guestId, displayName: name });
       onEnterRoom(code);
     } catch (err) {
       setError(errorMessage(err, "Could not create room."));
@@ -45,13 +56,14 @@ export default function Lobby({
     const code = joinCode.trim().toUpperCase();
     if (!code) return;
     playUiClick();
+    const name = commitDisplayName();
     setBusy(true);
     setError(null);
     try {
       const result = await joinRoom({
         code,
         guestId,
-        displayName,
+        displayName: name,
         explicit: true,
       });
       onEnterRoom(result.code);
@@ -68,6 +80,7 @@ export default function Lobby({
       <header className="duel-header">
         <p className="brand">Spell Duel</p>
         <p className="tagline">Practice alone, or challenge a rival by code.</p>
+        <AuthBar onProfile={onProfile} />
       </header>
 
       <div className="lobby-panel">
@@ -76,10 +89,14 @@ export default function Lobby({
           <input
             className="spell-input"
             type="text"
-            maxLength={40}
+            maxLength={24}
             value={displayName}
             disabled={busy}
+            data-testid="display-name"
             onChange={(e) => onDisplayNameChange(e.target.value)}
+            onBlur={() => {
+              commitDisplayName();
+            }}
           />
         </label>
 
@@ -89,6 +106,7 @@ export default function Lobby({
           disabled={busy}
           onClick={() => {
             playUiClick();
+            commitDisplayName();
             onPractice();
           }}
         >

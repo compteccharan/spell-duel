@@ -1,10 +1,11 @@
 /**
- * Internal test-only helpers for timer / failure-path checks.
+ * Internal test-only helpers for timer / failure-path / account checks.
  * Never expose as public mutations.
  */
 import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
+import { applyDuelStatsOnce } from "./lib/stats";
 
 /** Push a duel's turnDeadline into the past so castInRoom rejects as too slow. */
 export const setTurnDeadlinePast = internalMutation({
@@ -105,5 +106,207 @@ export const deleteJudgementByKey = internalMutation({
     if (!row) return { ok: true as const, deleted: false as const };
     await ctx.db.delete(row._id);
     return { ok: true as const, deleted: true as const };
+  },
+});
+
+/** Read player row by WorkOS subject (account checks). */
+export const getPlayerByWorkos = internalQuery({
+  args: { workosUserId: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("players")
+      .withIndex("by_workosUserId", (q) =>
+        q.eq("workosUserId", args.workosUserId),
+      )
+      .unique();
+    if (!row) return null;
+    return {
+      playerId: row._id,
+      displayName: row.displayName,
+      nameLower: row.nameLower ?? null,
+      avatar: row.avatar ?? null,
+      wins: row.wins ?? 0,
+      losses: row.losses ?? 0,
+      matchesPlayed: row.matchesPlayed ?? 0,
+      totalDamage: row.totalDamage ?? 0,
+      practiceCasts: row.practiceCasts ?? 0,
+      bestSpellText: row.bestSpellText ?? null,
+      currentWinStreak: row.currentWinStreak ?? 0,
+      mergedGuestIds: row.mergedGuestIds ?? [],
+      guestId: row.guestId ?? null,
+      isGuest: row.isGuest,
+    };
+  },
+});
+
+/** Read player row by guest id. */
+export const getPlayerByGuest = internalQuery({
+  args: { guestId: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("players")
+      .withIndex("by_guestId", (q) => q.eq("guestId", args.guestId.trim()))
+      .unique();
+    if (!row) return null;
+    return {
+      playerId: row._id,
+      displayName: row.displayName,
+      nameLower: row.nameLower ?? null,
+      wins: row.wins ?? 0,
+      losses: row.losses ?? 0,
+      matchesPlayed: row.matchesPlayed ?? 0,
+      totalDamage: row.totalDamage ?? 0,
+      mergedGuestIds: row.mergedGuestIds ?? [],
+      workosUserId: row.workosUserId ?? null,
+      isGuest: row.isGuest,
+    };
+  },
+});
+
+/** Set duel HP so tests can KO through applyJudgement with one hit. */
+export const setDuelHp = internalMutation({
+  args: {
+    duelId: v.id("duels"),
+    player1Hp: v.optional(v.number()),
+    player2Hp: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return { ok: false as const, reason: "missing" };
+    const patch: { player1Hp?: number; player2Hp?: number } = {};
+    if (args.player1Hp != null) patch.player1Hp = args.player1Hp;
+    if (args.player2Hp != null) patch.player2Hp = args.player2Hp;
+    await ctx.db.patch(args.duelId, patch);
+    return { ok: true as const };
+  },
+});
+
+/** Re-run stats apply (tests assert idempotency). Kept test-only. */
+export const applyDuelStats = internalMutation({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    return await applyDuelStatsOnce(ctx, args.duelId);
+  },
+});
+
+/** Count spells owned by a player (merge ownership checks). */
+export const countSpellsByPlayer = internalQuery({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("spells")
+      .withIndex("by_playerId", (q) => q.eq("playerId", args.playerId))
+      .collect();
+    return rows.length;
+  },
+});
+
+/** Count matchHistory rows for a player. */
+export const countMatchHistoryByPlayer = internalQuery({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("matchHistory")
+      .withIndex("by_playerId_and_endedAt", (q) =>
+        q.eq("playerId", args.playerId),
+      )
+      .collect();
+    return rows.length;
+  },
+});
+
+/** Look up guestMerges claim by browser guest id. */
+export const getGuestMergeClaim = internalQuery({
+  args: { guestId: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("guestMerges")
+      .withIndex("by_guestId", (q) => q.eq("guestId", args.guestId.trim()))
+      .unique();
+    if (!row) return null;
+    return {
+      guestId: row.guestId,
+      accountId: row.accountId,
+      mergedAt: row.mergedAt,
+    };
+  },
+});
+
+/** Read a duel row for merge / endReason assertions. */
+export const getDuel = internalQuery({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return null;
+    return {
+      duelId: duel._id,
+      roomId: duel.roomId,
+      status: duel.status,
+      player1Id: duel.player1Id,
+      player2Id: duel.player2Id,
+      winnerId: duel.winnerId ?? null,
+      endReason: duel.endReason ?? null,
+      statsAppliedAt: duel.statsAppliedAt ?? null,
+    };
+  },
+});
+
+/** Read a room row for merge seat assertions. */
+export const getRoomByCode = internalQuery({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    const room = await ctx.db
+      .query("rooms")
+      .withIndex("by_code", (q) => q.eq("code", args.code.trim().toUpperCase()))
+      .unique();
+    if (!room) return null;
+    return {
+      roomId: room._id,
+      code: room.code,
+      status: room.status,
+      hostPlayerId: room.hostPlayerId,
+      challengerPlayerId: room.challengerPlayerId ?? null,
+      activeDuelId: room.activeDuelId ?? null,
+    };
+  },
+});
+
+/** Seed a judged spell onto a player for best-spell / damage / merge checks. */
+export const seedAppliedSpell = internalMutation({
+  args: {
+    playerId: v.id("players"),
+    text: v.string(),
+    damage: v.number(),
+    tier: v.string(),
+    duelId: v.optional(v.id("duels")),
+  },
+  handler: async (ctx, args) => {
+    const player = await ctx.db.get(args.playerId);
+    if (!player) return { ok: false as const };
+    const now = Date.now();
+    const spellId = await ctx.db.insert("spells", {
+      text: args.text,
+      player: player.workosUserId ?? player.guestId ?? String(player._id),
+      guestId: player.guestId,
+      rateLimitKey: player.workosUserId ?? player.guestId,
+      casterName: player.displayName,
+      playerId: args.playerId,
+      duelId: args.duelId,
+      damage: args.damage,
+      createdAt: now,
+      appliedAt: now,
+      status: "applied",
+      tier: args.tier as
+        | "common"
+        | "uncommon"
+        | "rare"
+        | "epic"
+        | "legendary"
+        | "mythic",
+      elements: elementsForSpell(args.text),
+      normalizedKey: cacheKey(args.text),
+      repeated: false,
+    });
+    return { ok: true as const, spellId };
   },
 });

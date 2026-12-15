@@ -15,11 +15,10 @@ import ArenaScene from "./components/ArenaScene";
 import RuneCircle from "./components/RuneCircle";
 import ImpactFx from "./components/ImpactFx";
 import AnnouncerReveal from "./components/AnnouncerReveal";
+import AuthBar from "./components/AuthBar";
 import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
-  TierFrame,
-  type SpellElement,
   type SpellTier,
   type SpriteState,
 } from "./assets-slots";
@@ -40,6 +39,7 @@ type Phase = "fighting" | "won" | "lost";
 type Props = {
   onBack?: () => void;
   displayName?: string;
+  onProfile?: () => void;
 };
 
 type LastPracticeCast = {
@@ -51,7 +51,11 @@ type LastPracticeCast = {
   elements: string[];
 };
 
-export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
+export default function DuelScreen({
+  onBack,
+  displayName = "Wizard",
+  onProfile,
+}: Props) {
   const castSpell = useMutation(api.spells.castSpell);
   const [guestId] = useState(() => getGuestId());
   const [matchId, setMatchId] = useState(() => newMatchId());
@@ -323,6 +327,7 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
             ? "Judging spell..."
             : "Type a spell. Cast. Survive."}
         </p>
+        <AuthBar onProfile={onProfile} />
         {onBack ? (
           <button
             type="button"
@@ -392,22 +397,14 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
 
       {lastCast ? (
         <div className="last-cast-block" data-testid="last-cast">
-          <div className="last-cast-meta">
-            {lastCast.tier ? <TierFrame tier={lastCast.tier} small /> : null}
-            {(lastCast.elements.length
-              ? lastCast.elements
-              : castElement
-                ? [castElement]
-                : []
-            ).map((el) => (
-              <ElementSigil
-                key={el}
-                element={el as SpellElement}
-                medal
+          <p className="last-cast last-cast--compact" role="status">
+            {lastCast.tier ? (
+              <span
+                className={`sd-gem sd-gem--${lastCast.tier}`}
+                aria-label={lastCast.tier}
+                title={lastCast.tier}
               />
-            ))}
-          </div>
-          <p className="last-cast" role="status">
+            ) : null}
             {castElement ? (
               <ElementSigil element={castElement} medal className="inline-sigil" />
             ) : null}

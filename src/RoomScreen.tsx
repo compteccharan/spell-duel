@@ -16,11 +16,10 @@ import ArenaScene from "./components/ArenaScene";
 import RuneCircle from "./components/RuneCircle";
 import ImpactFx from "./components/ImpactFx";
 import AnnouncerReveal from "./components/AnnouncerReveal";
+import AuthBar from "./components/AuthBar";
 import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
-  TierFrame,
-  type SpellElement,
   type SpellTier,
   type SpriteState,
 } from "./assets-slots";
@@ -43,6 +42,7 @@ type Props = {
   code: string;
   displayName: string;
   onLeave: () => void;
+  onProfile?: () => void;
 };
 
 function roomLink(code: string): string {
@@ -51,7 +51,12 @@ function roomLink(code: string): string {
   return url.toString();
 }
 
-export default function RoomScreen({ code, displayName, onLeave }: Props) {
+export default function RoomScreen({
+  code,
+  displayName,
+  onLeave,
+  onProfile,
+}: Props) {
   const [guestId] = useState(() => getGuestId());
   const room = useQuery(api.rooms.getRoom, { code, guestId });
   const joinRoom = useMutation(api.rooms.joinRoom);
@@ -318,8 +323,12 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <div className="result-panel">
+        <header className="duel-header">
           <p className="brand">Spell Duel</p>
+          <p className="tagline">Room error</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
+        </header>
+        <div className="result-panel">
           <h1 className="result-title">Room error</h1>
           <p className="result-sub">{joinError}</p>
           <button type="button" className="cast-btn" onClick={onLeave}>
@@ -334,7 +343,11 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <p className="tagline">Entering room {code}…</p>
+        <header className="duel-header">
+          <p className="brand">Spell Duel</p>
+          <p className="tagline">Entering room {code}…</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
+        </header>
       </div>
     );
   }
@@ -343,8 +356,12 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     return (
       <div className="duel-shell">
         <MuteToggle />
-        <div className="result-panel">
+        <header className="duel-header">
           <p className="brand">Spell Duel</p>
+          <p className="tagline">Room not found</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
+        </header>
+        <div className="result-panel">
           <h1 className="result-title">Room not found</h1>
           <p className="result-sub">That code does not match an open room.</p>
           <button type="button" className="cast-btn" onClick={onLeave}>
@@ -370,6 +387,25 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
             <h1 className="result-title">Duel abandoned</h1>
             <p className="result-sub">
               Both wizards went idle. The arena closed the duel.
+            </p>
+            <button type="button" className="cast-btn" onClick={onLeave}>
+              Back to lobby
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (duel?.endReason === "merged") {
+      return (
+        <div className="duel-shell">
+          <MuteToggle />
+          <div className="result-panel">
+            <p className="brand">Spell Duel</p>
+            <h1 className="result-title">Duel closed</h1>
+            <p className="result-sub">
+              Your guest seat merged into this account, so the arena ended the
+              duel.
             </p>
             <button type="button" className="cast-btn" onClick={onLeave}>
               Back to lobby
@@ -440,6 +476,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         <header className="duel-header">
           <p className="brand">Spell Duel</p>
           <p className="tagline">Waiting for a challenger…</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
         </header>
         <div className="lobby-panel">
           <p className="room-code-display">{room.code}</p>
@@ -516,7 +553,6 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
 
   const myStats = iAmHost ? room.stats?.player1 : room.stats?.player2;
   const foeStats = iAmHost ? room.stats?.player2 : room.stats?.player1;
-  const castElements = (room.lastCast?.elements ?? []) as SpellElement[];
   const castElement = room.lastCast
     ? resolveCastElement(room.lastCast.elements, room.lastCast.text)
     : null;
@@ -556,6 +592,10 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
           paused={pending}
           turnMs={room.turnMs}
         />
+        <AuthBar
+          onProfile={onProfile}
+          pendingRoomCode={code}
+        />
         <div className="lobby-actions header-actions">
           <button type="button" className="ghost-btn" onClick={onCopyLink}>
             Copy link
@@ -571,7 +611,8 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         ) : null}
       </header>
 
-      <div className="arena-row">
+      <div className="arena-layout">
+        <div className="arena-row">
         {myStats ? (
           <StatsPanel
             label={iAmHost ? hostName : foeName}
@@ -643,24 +684,19 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
             side="opponent"
           />
         ) : null}
+        </div>
       </div>
 
       {room.lastCast ? (
         <div className="last-cast-block" data-testid="last-cast">
-          <div className="last-cast-meta">
+          <p className="last-cast last-cast--compact" role="status">
             {room.lastCast.tier ? (
-              <TierFrame tier={room.lastCast.tier as SpellTier} small />
+              <span
+                className={`sd-gem sd-gem--${room.lastCast.tier}`}
+                aria-label={room.lastCast.tier}
+                title={room.lastCast.tier}
+              />
             ) : null}
-            {(castElements.length
-              ? castElements
-              : castElement
-                ? [castElement]
-                : []
-            ).map((el) => (
-              <ElementSigil key={el} element={el} medal />
-            ))}
-          </div>
-          <p className="last-cast" role="status">
             {castElement ? (
               <ElementSigil
                 element={castElement}

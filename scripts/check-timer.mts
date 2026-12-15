@@ -97,17 +97,18 @@ async function expectReject(
 }
 
 async function openDuel() {
+  const tag = crypto.randomUUID().slice(0, 8);
   const hostId = guest("host");
   const foeId = guest("foe");
   const created = await client.mutation(api.rooms.createRoom, {
     guestId: hostId,
-    displayName: "TimerHost",
+    displayName: `TimerHost-${tag}`,
   });
   const code = created.code;
   await client.mutation(api.rooms.joinRoom, {
     code,
     guestId: foeId,
-    displayName: "TimerFoe",
+    displayName: `TimerFoe-${tag}`,
     explicit: true,
   });
   const snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
@@ -250,7 +251,9 @@ async function openDuel() {
 
 // --- judgements cache must store {opponent}, never a prior foe display name ---
 {
-  const attacker = "AttackerName";
+  const tag = crypto.randomUUID().slice(0, 8);
+  const hostWanted = `CacheHost-${tag}`;
+  const attackerWanted = `Attacker-${tag}`;
   const spellText = `cacheleak spark ${crypto.randomUUID().slice(0, 8)}`;
   const key = cacheKey(spellText);
   assert.ok(key, "cache key non-empty");
@@ -260,18 +263,19 @@ async function openDuel() {
   const foeId = guest("cache-foe");
   const created = await client.mutation(api.rooms.createRoom, {
     guestId: hostId,
-    displayName: "CacheHost",
+    displayName: hostWanted,
   });
   const code = created.code;
   await client.mutation(api.rooms.joinRoom, {
     code,
     guestId: foeId,
-    displayName: attacker,
+    displayName: attackerWanted,
     explicit: true,
   });
   const snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
   assert.ok(snap?.duel?.status === "active", "cache-leak duel active");
   const duelId = snap!.duel!.duelId;
+  const attacker = snap!.challenger!.displayName;
 
   const stuck = convexRun("testHelpers:createStuckPendingCast", {
     duelId,
@@ -280,17 +284,19 @@ async function openDuel() {
   assert.equal(stuck.ok, true, "cache-leak pending created");
   assert.ok(stuck.spellId);
 
+  // Narration uses the bare requested names; stored names may carry " #NN".
+  // Server must still scrub stems into {opponent}/{caster} before caching.
   const applied = convexRun("judgement:applyJudgement", {
     spellId: stuck.spellId,
     tier: "rare",
     multiplier: 0.5,
-    narration: `CacheHost blasted ${attacker} with a cacheleak spark`,
+    narration: `${hostWanted} blasted ${attackerWanted} with a cacheleak spark`,
     fromCache: false,
     cacheResult: true,
   }) as { ok?: boolean; narration?: string };
   assert.equal(applied.ok, true, "cache-leak apply ok");
   assert.ok(applied.narration, "first apply narration present");
-  // This duel may show AttackerName in the live line; the cache must not.
+  // This duel may show the foe name in the live line; the cache must not.
 
   const cached = convexRun("testHelpers:getJudgementByKey", {
     normalizedKey: key,
@@ -301,8 +307,17 @@ async function openDuel() {
     `cache template must contain {opponent}: ${cached!.narrationTemplate}`,
   );
   assert.ok(
+    !cached!.narrationTemplate?.includes(attackerWanted),
+    `cache template must not contain ${attackerWanted}: ${cached!.narrationTemplate}`,
+  );
+  assert.ok(
     !cached!.narrationTemplate?.includes(attacker),
-    `cache template must not contain ${attacker}: ${cached!.narrationTemplate}`,
+    `cache template must not contain stored foe ${attacker}: ${cached!.narrationTemplate}`,
+  );
+  assert.ok(
+    !cached!.narrationTemplate?.includes(hostWanted) ||
+      cached!.narrationTemplate?.includes("{caster}"),
+    `cache template should map caster: ${cached!.narrationTemplate}`,
   );
 
   // Practice cast of the same spell must not surface AttackerName.
@@ -310,7 +325,7 @@ async function openDuel() {
     text: spellText,
     player: `practice-${crypto.randomUUID()}`,
     guestId: guest("practice"),
-    displayName: "PracticeCaster",
+    displayName: `PracticeCaster-${tag}`,
   });
   let practiceNarration: string | null = null;
   for (let i = 0; i < 40; i++) {
@@ -325,6 +340,10 @@ async function openDuel() {
   }
   assert.ok(practiceNarration, "practice cast applied");
   assert.ok(
+    !practiceNarration!.includes(attackerWanted),
+    `practice narration must not leak ${attackerWanted}: ${practiceNarration}`,
+  );
+  assert.ok(
     !practiceNarration!.includes(attacker),
     `practice narration must not leak ${attacker}: ${practiceNarration}`,
   );
@@ -334,12 +353,12 @@ async function openDuel() {
   const foe2 = guest("cache-foe2");
   const created2 = await client.mutation(api.rooms.createRoom, {
     guestId: host2,
-    displayName: "CacheHost2",
+    displayName: `CacheHost2-${tag}`,
   });
   await client.mutation(api.rooms.joinRoom, {
     code: created2.code,
     guestId: foe2,
-    displayName: "OtherRival",
+    displayName: `OtherRival-${tag}`,
     explicit: true,
   });
   const snap2 = await client.query(api.rooms.getRoom, {
@@ -360,13 +379,18 @@ async function openDuel() {
     cacheResult: true,
   }) as { ok?: boolean; narration?: string };
   assert.equal(applied2.ok, true);
+  const otherRival = snap2!.challenger!.displayName;
   assert.ok(
     !applied2.narration?.includes(attacker),
     `second room narration must not leak ${attacker}: ${applied2.narration}`,
   );
   assert.ok(
-    applied2.narration?.includes("OtherRival"),
-    `second narration must use OtherRival: ${applied2.narration}`,
+    !applied2.narration?.includes(attackerWanted),
+    `second room narration must not leak ${attackerWanted}: ${applied2.narration}`,
+  );
+  assert.ok(
+    applied2.narration?.includes(otherRival),
+    `second narration must use ${otherRival}: ${applied2.narration}`,
   );
 
   await client.mutation(api.rooms.leaveRoom, {

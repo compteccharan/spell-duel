@@ -72,16 +72,69 @@ const hostId = guest("host");
 const foeId = guest("foe");
 const thirdId = guest("third");
 const renameId = guest("rename");
+const runTag = crypto.randomUUID().slice(0, 8);
+const hostName = `HostFlow-${runTag}`;
+const foeName = `FoeFlow-${runTag}`;
+const thirdName = `Third-${runTag}`;
 const strong = "fire ice bolt shadow arcane";
 
-// Explicit lobby create can rename, including back to the default "Wizard".
+// Uniqueness: two players claiming the same name in one run → " #NN" on the second.
+{
+  const shared = `Shared-${runTag}`;
+  const uniq1 = guest("uniq1");
+  const uniq2 = guest("uniq2");
+  const room1 = await client.mutation(api.rooms.createRoom, {
+    guestId: uniq1,
+    displayName: shared,
+  });
+  const snap1 = await client.query(api.rooms.getRoom, {
+    code: room1.code,
+    guestId: uniq1,
+  });
+  assert.equal(snap1!.host!.displayName, shared, "first claimant keeps bare name");
+  const room2 = await client.mutation(api.rooms.createRoom, {
+    guestId: uniq2,
+    displayName: shared,
+  });
+  const snap2 = await client.query(api.rooms.getRoom, {
+    code: room2.code,
+    guestId: uniq2,
+  });
+  assert.notEqual(
+    snap2!.host!.displayName,
+    shared,
+    "second claimant must be uniquified",
+  );
+  assert.ok(
+    snap2!.host!.displayName.startsWith(`${shared} #`),
+    `expected "${shared} #NN", got ${snap2!.host!.displayName}`,
+  );
+  // Re-saving the assigned unique name must not stack another suffix.
+  await client.mutation(api.rooms.createRoom, {
+    guestId: uniq2,
+    displayName: snap2!.host!.displayName,
+  });
+  const snap2b = await client.query(api.rooms.getRoom, {
+    code: room2.code,
+    guestId: uniq2,
+  });
+  assert.equal(
+    snap2b!.host!.displayName,
+    snap2!.host!.displayName,
+    "re-saving own unique name must not re-suffix",
+  );
+}
+
+// Explicit lobby create can rename (including back to a chosen default).
+const renameA = `RenameA-${runTag}`;
+const renameB = `RenameB-${runTag}`;
 await client.mutation(api.rooms.createRoom, {
   guestId: renameId,
-  displayName: "CustomRename",
+  displayName: renameA,
 });
 const renamed = await client.mutation(api.rooms.createRoom, {
   guestId: renameId,
-  displayName: "Wizard",
+  displayName: renameB,
 });
 const renameSnap = await client.query(api.rooms.getRoom, {
   code: renamed.code,
@@ -89,13 +142,13 @@ const renameSnap = await client.query(api.rooms.getRoom, {
 });
 assert.equal(
   renameSnap!.host!.displayName,
-  "Wizard",
-  "explicit create can change name back to Wizard",
+  renameB,
+  "explicit create can change display name",
 );
 
 const created = await client.mutation(api.rooms.createRoom, {
   guestId: hostId,
-  displayName: "HostFlow",
+  displayName: hostName,
 });
 assert.ok(created.code?.length === 5, "createRoom returns a 5-char code");
 const code = created.code;
@@ -103,7 +156,7 @@ const code = created.code;
 const joined = await client.mutation(api.rooms.joinRoom, {
   code,
   guestId: foeId,
-  displayName: "FoeFlow",
+  displayName: foeName,
   explicit: true,
 });
 assert.equal(joined.role, "challenger");
@@ -122,7 +175,7 @@ await expectReject(
     client.mutation(api.rooms.joinRoom, {
       code,
       guestId: thirdId,
-      displayName: "Third",
+      displayName: thirdName,
       explicit: true,
     }),
   "full",
@@ -136,7 +189,7 @@ assert.equal(snap!.duel!.turnPlayerId, snap!.host!.playerId);
 assert.ok(snap!.duel!.turnDeadline, "turn deadline armed");
 assert.equal(
   snap!.challenger!.displayName,
-  "FoeFlow",
+  foeName,
   "auto-rejoin with Wizard preserves custom name",
 );
 
@@ -266,13 +319,13 @@ const host2 = guest("host2");
 const foe2 = guest("foe2");
 const created2 = await client.mutation(api.rooms.createRoom, {
   guestId: host2,
-  displayName: "HostFlow2",
+  displayName: `HostFlow2-${runTag}`,
 });
 const code2 = created2.code;
 await client.mutation(api.rooms.joinRoom, {
   code: code2,
   guestId: foe2,
-  displayName: "FoeFlow2",
+  displayName: `FoeFlow2-${runTag}`,
   explicit: true,
 });
 snap = await client.query(api.rooms.getRoom, { code: code2, guestId: host2 });
