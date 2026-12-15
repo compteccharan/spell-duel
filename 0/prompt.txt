@@ -1,0 +1,33 @@
+Read AGENTS.md first. Fix ALL of these open Entire Trail #23 findings on this branch (session 9) in one pass:
+
+[01M9X39ZPYM9]
+Location: convex/memory.ts:241-243
+
+For an account with four merged guest namespaces, a Supermemory outage causes five sequential 1.5-second timeouts, consuming about 7.5 seconds before scoring starts. The caller awaits recall inside its eight-second scoring budget (`convex/judge.ts:475,494-508`), leaving at most roughly 500 ms for healthy LLM judging and causing scoring fallbacks unrelated to LLM availability. Bound the entire recall operation to one timeout or search the bounded namespaces concurrently.
+[01M9X39ZPJK3]
+Location: convex/lib/memoryText.ts:52
+
+When hybrid search returns a stored summary as a chunk or retains its tier in an extracted memory, this filter discards legitimate history: `formatPracticeMemory` always includes the tier (`convex/lib/memoryText.ts:106`), as do duel signatures at line 89. Consequently, successful writes can yield no usable history, disabling personalization for those results. Remove trusted tier metadata from summaries or recalled facts rather than rejecting the entire otherwise-valid snippet.
+[01M9X38WDM0R]
+Location: hackathon.md:66
+
+The session log says the shared cache "stores only generic `{caster}/{opponent}` templates when narration was memory-aware". The code actually skips the cache write completely for memory-aware casts (`judgement.ts` `shouldCache`). Update the log to describe what the code does.
+[01M9X38WDA4F]
+Location: convex/memory.ts:238-256
+
+Recall searches the primary namespace and up to 4 merged-guest namespaces one after another, each with a 1.5s timeout. When Supermemory is slow, a merged account can spend about 7.5s of the 8s judge deadline on recall, so scoring is cut to `MIN_ENGINE_MS` and falls back. Search the namespaces in parallel, or put one overall timeout on recall.
+[01M9X38WCZTQ]
+Location: convex/judge.ts:280-375
+
+`personalizeNarrationWithMemory` and `parseNarrationOnly` copy the Mastra-then-GenAI call, the `response.text`/candidates extraction and the JSON-slice parsing from `judgeWithMastra`, `judgeWithGoogleGenAI` and `parseJudgement`, changing only the schema and prompt. Make the existing engine helpers generic over schema, prompt and instructions instead of keeping a second copy.
+[01M9X38WCK88]
+Location: scripts/check-memory.mts:126-135
+
+The "Prompt builder: snippets reach the PLAYER HISTORY block" check tests `buildJudgeUserPrompt`, which production never calls with snippets. Nothing checks `buildNarrationMemoryPrompt` or the `personalizeNarrationWithMemory` path that actually uses history. Test the narration prompt builder and the gating in `judgeCast` instead.
+[01M9X38WC7GM]
+Location: convex/judge.ts:79-90
+
+`runJudge`, `judgeWithMastra`, `judgeWithGoogleGenAI` and `buildUserPrompt` all gained a `memorySnippets` parameter, but the only caller passes `[]` ("never feed history into scoring"). The history block in `buildJudgeUserPrompt` and the parameter threading are leftovers from the abandoned approach and are never used. Remove the parameter and the history branch of `buildJudgeUserPrompt`.
+
+Guidance: run the namespace searches in parallel under ONE overall recall timeout (~1.5s) so an outage can't eat the judge budget; fix the snippet filter so legitimate history containing tier words is kept (strip/ignore the tier token instead of rejecting the snippet), while still rejecting instruction-like/injection snippets; remove the unused memorySnippets plumbing from the scoring path; test the real narration prompt builder (buildNarrationMemoryPrompt) and the gating in judgeCast (no Gemini calls); dedupe the narration-only engine calls by making the existing engine helpers generic if cheap, otherwise extract a shared helper; fix the hackathon.md wording. Keep Gemini calls at zero: do NOT run check-judge or check-ai.
+Then run npx convex dev --once, npm run build, check-lib, check-accounts, check-memory (CONVEX_URL in env; never read .env files). Report per-finding changes. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
