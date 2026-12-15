@@ -3,17 +3,17 @@
 - **Project:** Spell Duel
 - **Event:** Build Break
 - **What it does:** Typed-spell local 1v1 wizard duel vs Dummy with keyword scoring and Convex spell persistence.
-- **Live app:** not deployed
+- **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
-- **Frontend:** not deployed
-- **Convex deployment:** https://stoic-hummingbird-468.convex.cloud
+- **Frontend:** Vercel (project spell-duel, auto-deploys from master)
+- **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
 - **Partner stack:** convex, sentry
 - **Convex features:** schema, indexes, query, mutation
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T07:35:31Z
+- **Last updated:** 2026-12-15T07:55:00Z
 
 ## Partner evidence
 
@@ -33,3 +33,6 @@ Cross-cast echo penalty: `baseDamage` accepts optional recent spells, `castSpell
 
 ### 2026-12-15 - working tree
 Trail #14 fix pass: stable `spellDuel.guestId` + per-match id so echo history is per visitor/match; echo key uses `tokenize()` so punctuation matches; cast fizzle UI + catch; `castSpell` trims text and rejects oversize text/player via ConvexError; dropped unused `by_createdAt`. Review follow-up: max-clamp before echo penalty (then min 5), `maxLength={200}` on spell input, ConvexError `data` shown in cast errors. Convex features: mutation, indexes (`src/lib/guest.ts`, `src/DuelScreen.tsx`, `convex/lib/scoring.ts`, `convex/spells.ts`, `convex/schema.ts`).
+
+### 2026-12-15 - go live
+Deployed Convex functions to the prod deployment (curious-sardine-228) and hosted the Vite frontend on Vercel at https://spellduel.charancodes.com. WorkOS AuthKit redirect, CORS origin and logout URI added for the live domain.
