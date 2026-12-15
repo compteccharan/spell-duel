@@ -1,0 +1,15 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9W58SYMWVF7MDS9BGRQZ8P8",
+  "session_id": "20265491-1db2-48b0-9fcf-4c24db759e62",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-15T06:12:32.970069Z",
+  "branch": "cursor/build-break-setup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".gitignore"
+  ],
+  "agent": "Cursor",
+  "model": "default",
+  "turn_id": "e36ccbf0b269"
+}
