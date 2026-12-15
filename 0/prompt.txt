@@ -1,0 +1,44 @@
+Read AGENTS.md first. Batch-fix these low-severity Entire Trail #21 findings on this branch (session 7) in one small pass; keep changes minimal and don't refactor beyond them:
+
+[01M9WY4JNCS7]
+Severity:  medium
+Location: src/AiDuelScreen.tsx:190
+
+Signing in from an active AI duel loses the match: this header supplies no pending room code, while `AuthBar` only preserves that code or the `room` URL parameter (`src/components/AuthBar.tsx:55–62`), which `src/App.tsx:161–169` clears for AI screens. After the redirect, the player returns to the lobby while the server duel continues without an exposed way to resume it. Persist the AI duel code and mode across the authentication redirect and restore that screen afterward.
+[01M9WY4JMXTV]
+Severity:  medium
+Location: convex/aiDuel.ts:250-257
+
+A PvP host can call `leaveAiDuel` with their PvP code: the forfeit branch is skipped, but the room is still closed, preventing further casts (`convex/rooms.ts:334–336`) and allowing the timers to produce an abandoned draw instead of a forfeit loss. `rematchAiDuel` likewise lacks a mode check at `convex/aiDuel.ts:192–225`, allowing a finished PvP room to become an AI duel while retaining its human challenger as the automated seat. Reject non-AI rooms in both mutations before changing their state.
+[01M9WY4JME7G]
+Severity:  medium
+Location: convex/judge.ts:314-316
+
+When `runAiTurn` receives `allowLlm: false` from the budget mutation (`convex/ai/runAiTurn.ts:93–97`), it generates a fallback spell, but this branch unconditionally enables LLM judging for that AI cast. If the spell is uncached, paid model calls still run despite an exhausted identity or global budget. Preserve the budget decision through the pending cast, or independently budget the judge request instead of exempting every AI caster.
+[01M9WY2AETX4]
+Severity:  low
+Location: convex/aiDuel.ts:485-487
+
+The schema still documents `forceAiModelFailure` as "Test-only ... Never set from client mutations", but the production `aiTurnWatchdog` now sets it. It does so redundantly, since it also passes `forceModelFailure: true` to `runAiTurn`. Drop the patch in the watchdog or fix the comment.
+[01M9WY2AEQ7K]
+Severity:  low
+Location: scripts/check-ai.mts:365-374
+
+In the injection check's `waitFor`, the "Nudge" block has a condition whose only branch returns `false`, the same as the fall-through. It is dead code with a misleading comment; remove it.
+[01M9WY2AEMB3]
+Severity:  low
+Location: convex/players.ts:128-166
+
+`mergeGuest` checks for AI seats three times: a raw `guestRow` lookup, then `guest.isAi` twice on a row from `playerByGuest`, which already returns null for AI rows. The two later checks can never fire. `ensureGuestPlayer` likewise copies the `playerByGuest` lookup and ends with a no-op `const existing = existingRaw;`. Keep one guard.
+[01M9WY2AEH92]
+Severity:  low
+Location: convex/aiDuel.ts:57-90
+
+`ensureAiPlayer` migrates "legacy" AI rows keyed by `guestId = ai-rival:<key>`, and `rivals.ts` keeps an unused `@deprecated aiGuestId` alias "for older call sites". That format only existed earlier on this branch, never on master, so both are leftover iteration debris and can be removed.
+[01M9WY2AED1Z]
+Severity:  low
+Location: convex/testHelpers.ts:392-422
+
+The archmage check reads `testHelpers:getAiTurnSnapshot`. That helper re-implements the last-element and counter-element logic from `getAiTurnContext`, so the check tests its own copy and not the context the rival agent actually gets. Have the helper call or share the production derivation, or assert on the real query output.
+
+Then run npx convex dev --once, npm run build, and check-lib, check-accounts, check-ai (CONVEX_URL is in the environment; never read .env files). Report per-finding changes. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
