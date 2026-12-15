@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
-import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { getGuestId } from "./lib/guest";
+import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
 import HpBar from "./components/HpBar";
 
 type Props = {
@@ -10,17 +10,6 @@ type Props = {
   displayName: string;
   onLeave: () => void;
 };
-
-type FloatNum = { id: number; value: number; side: "you" | "dummy" };
-
-const CAST_FIZZLE = "The spell fizzled - try again";
-
-function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ConvexError && typeof error.data === "string") {
-    return error.data;
-  }
-  return fallback;
-}
 
 function roomLink(code: string): string {
   const url = new URL(window.location.href);
@@ -41,13 +30,24 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   const [spell, setSpell] = useState("");
   const [busy, setBusy] = useState(false);
   const [casting, setCasting] = useState(false);
-  const [echoHint, setEchoHint] = useState(false);
   const [castError, setCastError] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [floats, setFloats] = useState<FloatNum[]>([]);
   const [lastSeenCastAt, setLastSeenCastAt] = useState<number | null>(null);
+  const castBaselineReady = useRef(false);
 
+  // Join only when not already seated (Lobby may have joined; URL deep-links still join).
   useEffect(() => {
+    if (room === undefined) return;
+    if (room === null) {
+      setJoined(true);
+      return;
+    }
+    if (room.yourPlayerId) {
+      setJoined(true);
+      return;
+    }
+
     let cancelled = false;
     (async () => {
       try {
@@ -65,15 +65,26 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [code, guestId, displayName, joinRoom]);
+  }, [room, code, guestId, displayName, joinRoom]);
 
+  // Damage floats: baseline from first snapshot so reload does not replay old casts.
   useEffect(() => {
-    const cast = room?.lastCast;
+    if (!room || room.status === "closed") return;
+
+    if (!castBaselineReady.current) {
+      castBaselineReady.current = true;
+      setLastSeenCastAt(room.lastCast?.createdAt ?? null);
+      return;
+    }
+
+    const cast = room.lastCast;
     if (!cast || cast.createdAt === lastSeenCastAt) return;
     setLastSeenCastAt(cast.createdAt);
-    setEchoHint(cast.repeated);
+
     const myId = room.yourPlayerId;
     if (!myId) return;
+
+    // Float on the opponent of the caster (damage lands on them).
     const side: "you" | "dummy" =
       cast.casterPlayerId === myId ? "dummy" : "you";
     const id = Date.now() + Math.random();
@@ -102,12 +113,11 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     setCastError(null);
     window.setTimeout(() => setCasting(false), 450);
     try {
-      const { repeated } = await castInRoom({
+      await castInRoom({
         roomCode: code,
         guestId,
         text: spell,
       });
-      setEchoHint(repeated);
       setSpell("");
     } catch (err) {
       setCastError(errorMessage(err, CAST_FIZZLE));
@@ -119,8 +129,10 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   async function onRematch() {
     setBusy(true);
     setCastError(null);
-    setEchoHint(false);
     setSpell("");
+    castBaselineReady.current = false;
+    setLastSeenCastAt(null);
+    setFloats([]);
     try {
       await rematch({ roomCode: code, guestId });
     } catch (err) {
@@ -182,8 +194,10 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
       <div className="duel-shell">
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
-          <h1 className="result-title">Room closed</h1>
-          <p className="result-sub">This duel chamber is sealed.</p>
+          <h1 className="result-title">Opponent left</h1>
+          <p className="result-sub">
+            The room closed — your rival left the duel (forfeit).
+          </p>
           <button type="button" className="cast-btn" onClick={onLeave}>
             Back to lobby
           </button>
@@ -345,11 +359,6 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
           Cast
         </button>
       </form>
-      {echoHint ? (
-        <p className="echo-hint" role="status">
-          Echo! weaker
-        </p>
-      ) : null}
       {castError ? (
         <p className="cast-error" role="alert">
           {castError}
@@ -358,4 +367,3 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     </div>
   );
 }
-

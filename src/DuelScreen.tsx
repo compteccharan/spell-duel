@@ -1,14 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
-import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { getGuestId, newMatchId, playerKey } from "./lib/guest";
+import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
 import HpBar, { START_HP } from "./components/HpBar";
 
-type FloatNum = { id: number; value: number; side: "you" | "dummy" };
 type Phase = "fighting" | "won" | "lost";
-
-const CAST_FIZZLE = "The spell fizzled - try again";
 
 type Props = {
   onBack?: () => void;
@@ -85,11 +82,7 @@ export default function DuelScreen({ onBack }: Props) {
       if (nextYou <= 0) setPhase("lost");
       setSpell("");
     } catch (error) {
-      setCastError(
-        error instanceof ConvexError && typeof error.data === "string"
-          ? error.data
-          : CAST_FIZZLE,
-      );
+      setCastError(errorMessage(error, CAST_FIZZLE));
     } finally {
       setBusy(false);
     }

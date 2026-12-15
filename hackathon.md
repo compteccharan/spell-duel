@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T08:07:58Z
+- **Last updated:** 2026-12-15T08:15:51Z
 
 ## Partner evidence
 
@@ -37,5 +37,5 @@ Trail #14 fix pass: stable `spellDuel.guestId` + per-match id so echo history is
 ### 2026-12-15 - go live
 Deployed Convex functions to the prod deployment (curious-sardine-228) and hosted the Vite frontend on Vercel at https://spellduel.charancodes.com. The app does not call WorkOS yet; only the live-domain redirect, CORS and logout URLs were pre-registered in the WorkOS dashboard for the upcoming auth session.
 
-### 2026-12-15 - session 3 live rooms (working tree)
-Lobby with Practice (existing Dummy duel), Create Room, and Join by code. Rooms use 5-char unambiguous codes and `?room=CODE` links; waiting state until a second player joins. Server-side `createRoom` / `joinRoom` / `getRoom` / `castInRoom` / `rematch` / `leaveRoom` on guest identity (`by_guestId`); third-player and closed/full joins fail with ConvexError. Spells gained optional roomId/duelId/playerId plus duel-scoped indexes; duels track `turnPlayerId` and `firstPlayerId`. **Alternating turns** (host first; rematch loser-first): simpler and fairer than simultaneous — no typist race or draws, and Convex mutations are serializable so turn checks are trivial. Both clients see HP/turn/last cast via reactive `getRoom`; input only on your turn; idempotent rematch. Convex features: schema, indexes, query, mutation, realtime queries (`convex/rooms.ts`, `convex/schema.ts`, `convex/lib/roomCode.ts`, `src/Lobby.tsx`, `src/RoomScreen.tsx`, `src/App.tsx`).
+### 2026-12-15 - session 3 live rooms
+Lobby with Practice, Create Room, and Join by code (5-char codes, `?room=CODE` links). Server `createRoom` / `joinRoom` / `getRoom` / `castInRoom` / `rematch` / `leaveRoom` on guest identity; reactive HP/turn/last cast; input only on your turn; idempotent rematch. Alternating turns (host first; rematch loser-first) — see the header comment in `convex/rooms.ts`. Trail review: preserve custom display names on rejoin, mid-duel leave forfeits, shared UI helpers, and `scripts/check-room-flow.mts`. Convex features: schema, indexes, query, mutation, realtime queries (`convex/rooms.ts`, `convex/schema.ts`, `convex/lib/roomCode.ts`, `src/Lobby.tsx`, `src/RoomScreen.tsx`, `src/App.tsx`).

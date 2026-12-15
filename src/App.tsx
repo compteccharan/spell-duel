@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import DuelScreen from "./DuelScreen";
 import Lobby from "./Lobby";
 import RoomScreen from "./RoomScreen";
+import { getDisplayName, saveDisplayName } from "./lib/guest";
 
 type Screen =
-  | { kind: "lobby"; error?: string | null }
+  | { kind: "lobby" }
   | { kind: "practice" }
   | { kind: "room"; code: string };
 
@@ -26,12 +27,17 @@ export default function App() {
     const code = readRoomFromUrl();
     return code ? { kind: "room", code } : { kind: "lobby" };
   });
-  const [displayName, setDisplayName] = useState("Wizard");
+  const [displayName, setDisplayName] = useState(() => getDisplayName());
 
   useEffect(() => {
     if (screen.kind === "room") setRoomInUrl(screen.code);
     else setRoomInUrl(null);
   }, [screen]);
+
+  function onDisplayNameChange(name: string) {
+    setDisplayName(name);
+    saveDisplayName(name);
+  }
 
   if (screen.kind === "practice") {
     return <DuelScreen onBack={() => setScreen({ kind: "lobby" })} />;
@@ -49,9 +55,8 @@ export default function App() {
 
   return (
     <Lobby
-      initialError={screen.error}
       displayName={displayName}
-      onDisplayNameChange={setDisplayName}
+      onDisplayNameChange={onDisplayNameChange}
       onPractice={() => setScreen({ kind: "practice" })}
       onEnterRoom={(code) => setScreen({ kind: "room", code })}
     />

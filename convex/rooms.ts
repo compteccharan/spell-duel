@@ -3,14 +3,11 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ConvexError, v } from "convex/values";
 import { baseDamage } from "./lib/scoring";
-import {
-  isValidRoomCode,
-  makeRoomCode,
-  ROOM_CODE_LENGTH,
-} from "./lib/roomCode";
+import { isValidRoomCode, makeRoomCode } from "./lib/roomCode";
 
 const START_HP = 100;
 const MAX_CODE_ATTEMPTS = 12;
+const DEFAULT_DISPLAY_NAME = "Wizard";
 
 /*
  * Turn model: ALTERNATING (host first; rematch loser-first / flip firstPlayer).
@@ -27,7 +24,9 @@ async function ensurePlayer(
   if (!trimmedGuest || trimmedGuest.length > 80) {
     throw new ConvexError("Invalid guest id.");
   }
-  const name = displayName.trim().slice(0, 40) || "Wizard";
+  const name = displayName.trim().slice(0, 40) || DEFAULT_DISPLAY_NAME;
+  // Auto-rejoin often passes the default "Wizard"; never wipe a custom name.
+  const explicitCustomName = name !== DEFAULT_DISPLAY_NAME;
 
   const existing = await ctx.db
     .query("players")
@@ -35,7 +34,7 @@ async function ensurePlayer(
     .unique();
 
   if (existing) {
-    if (existing.displayName !== name) {
+    if (explicitCustomName && existing.displayName !== name) {
       await ctx.db.patch(existing._id, { displayName: name });
     }
     return existing._id;
@@ -105,11 +104,12 @@ async function startDuel(
   return duelId;
 }
 
+/** Loser goes first. Finished duels always set winnerId (cast KO or leave forfeit). */
 function rematchFirstPlayer(prev: Doc<"duels">): Id<"players"> {
-  if (prev.winnerId) {
-    return opponentId(prev, prev.winnerId);
+  if (!prev.winnerId) {
+    throw new ConvexError("Previous duel has no winner.");
   }
-  return opponentId(prev, prev.firstPlayerId);
+  return opponentId(prev, prev.winnerId);
 }
 
 /** Create a waiting room with a short shareable code. */
@@ -151,10 +151,7 @@ export const joinRoom = mutation({
   },
   handler: async (ctx, args) => {
     const normalized = args.code.trim().toUpperCase();
-    if (
-      normalized.length !== ROOM_CODE_LENGTH ||
-      !isValidRoomCode(normalized)
-    ) {
+    if (!isValidRoomCode(normalized)) {
       throw new ConvexError("Enter a valid 5-character room code.");
     }
 
@@ -164,6 +161,15 @@ export const joinRoom = mutation({
     }
     if (room.status === "closed") {
       throw new ConvexError("This room is closed.");
+    }
+
+    // Cheap idempotent re-entry when RoomScreen mounts after Lobby already joined.
+    const seated = await playerByGuest(ctx, args.guestId);
+    if (seated && room.hostPlayerId === seated._id) {
+      return { code: room.code, role: "host" as const };
+    }
+    if (seated && room.challengerPlayerId === seated._id) {
+      return { code: room.code, role: "challenger" as const };
     }
 
     const playerId = await ensurePlayer(ctx, args.guestId, args.displayName);
@@ -179,14 +185,11 @@ export const joinRoom = mutation({
       throw new ConvexError("Room is full.");
     }
 
-    await ctx.db.patch(room._id, {
-      challengerPlayerId: playerId,
-      status: "ready",
-    });
-
-    const updated = (await ctx.db.get(room._id))!;
+    // startDuel patches status:"ready" + activeDuelId; only set challenger here.
+    await ctx.db.patch(room._id, { challengerPlayerId: playerId });
+    const readyRoom: Doc<"rooms"> = { ...room, challengerPlayerId: playerId };
     // Host goes first on the opening duel.
-    await startDuel(ctx, updated, room.hostPlayerId);
+    await startDuel(ctx, readyRoom, room.hostPlayerId);
 
     return { code: room.code, role: "challenger" as const };
   },
@@ -409,18 +412,14 @@ export const rematch = mutation({
       throw new ConvexError("You are not in this room.");
     }
 
+    let firstPlayerId: Id<"players"> = room.hostPlayerId;
     if (room.activeDuelId) {
       const current = await ctx.db.get(room.activeDuelId);
       if (current?.status === "active") {
         return { duelId: current._id, reused: true as const };
       }
-    }
-
-    let firstPlayerId: Id<"players"> = room.hostPlayerId;
-    if (room.activeDuelId) {
-      const prev = await ctx.db.get(room.activeDuelId);
-      if (prev) {
-        firstPlayerId = rematchFirstPlayer(prev);
+      if (current) {
+        firstPlayerId = rematchFirstPlayer(current);
       }
     }
 
@@ -429,7 +428,10 @@ export const rematch = mutation({
   },
 });
 
-/** Leave a room; closes waiting rooms so codes are not reused forever. */
+/**
+ * Leave a room. Closes the room in one patch. Leaving mid-duel forfeits:
+ * the active duel finishes with the opponent as winner before the room closes.
+ */
 export const leaveRoom = mutation({
   args: {
     roomCode: v.string(),
@@ -438,6 +440,7 @@ export const leaveRoom = mutation({
   handler: async (ctx, args) => {
     const room = await roomByCode(ctx, args.roomCode);
     if (!room) return { ok: true as const };
+    if (room.status === "closed") return { ok: true as const };
 
     const player = await playerByGuest(ctx, args.guestId);
     if (!player) return { ok: true as const };
@@ -446,14 +449,21 @@ export const leaveRoom = mutation({
     const isChallenger = room.challengerPlayerId === player._id;
     if (!isHost && !isChallenger) return { ok: true as const };
 
-    if (room.status === "waiting" && isHost) {
-      await ctx.db.patch(room._id, { status: "closed" });
-      return { ok: true as const };
+    if (room.activeDuelId) {
+      const duel = await ctx.db.get(room.activeDuelId);
+      if (duel && duel.status === "active") {
+        const winnerId = isHost ? room.challengerPlayerId : room.hostPlayerId;
+        if (winnerId) {
+          await ctx.db.patch(duel._id, {
+            status: "finished",
+            winnerId,
+            endedAt: Date.now(),
+          });
+        }
+      }
     }
 
-    if (room.status === "ready" || room.status === "waiting") {
-      await ctx.db.patch(room._id, { status: "closed" });
-    }
+    await ctx.db.patch(room._id, { status: "closed" });
     return { ok: true as const };
   },
 });

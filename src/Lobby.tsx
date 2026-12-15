@@ -1,37 +1,28 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
-import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { getGuestId } from "./lib/guest";
+import { errorMessage } from "./lib/ui";
 
 type Props = {
   displayName: string;
   onDisplayNameChange: (name: string) => void;
   onPractice: () => void;
   onEnterRoom: (code: string) => void;
-  initialError?: string | null;
 };
-
-function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ConvexError && typeof error.data === "string") {
-    return error.data;
-  }
-  return fallback;
-}
 
 export default function Lobby({
   displayName,
   onDisplayNameChange,
   onPractice,
   onEnterRoom,
-  initialError,
 }: Props) {
   const createRoom = useMutation(api.rooms.createRoom);
   const joinRoom = useMutation(api.rooms.joinRoom);
   const [guestId] = useState(() => getGuestId());
   const [joinCode, setJoinCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [error, setError] = useState<string | null>(null);
 
   async function onCreate() {
     setBusy(true);
