@@ -1,30 +1,17 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
-import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import { getGuestId, newMatchId, playerKey } from "./lib/guest";
+import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
+import HpBar, { START_HP } from "./components/HpBar";
 
-type FloatNum = { id: number; value: number; side: "you" | "dummy" };
 type Phase = "fighting" | "won" | "lost";
 
-const START_HP = 100;
-const CAST_FIZZLE = "The spell fizzled - try again";
+type Props = {
+  onBack?: () => void;
+};
 
-function HpBar({ label, hp, side }: { label: string; hp: number; side: "you" | "dummy" }) {
-  const pct = Math.max(0, Math.min(100, hp));
-  return (
-    <div className={`fighter fighter-${side}`}>
-      <div className="fighter-label">{label}</div>
-      <div className={`wizard-glyph wizard-${side}`} aria-hidden />
-      <div className="hp-track" role="meter" aria-valuenow={hp} aria-valuemin={0} aria-valuemax={START_HP}>
-        <div className="hp-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="hp-text">{hp} / {START_HP}</div>
-    </div>
-  );
-}
-
-export default function DuelScreen() {
+export default function DuelScreen({ onBack }: Props) {
   const castSpell = useMutation(api.spells.castSpell);
   const [guestId] = useState(() => getGuestId());
   const [matchId, setMatchId] = useState(() => newMatchId());
@@ -95,11 +82,7 @@ export default function DuelScreen() {
       if (nextYou <= 0) setPhase("lost");
       setSpell("");
     } catch (error) {
-      setCastError(
-        error instanceof ConvexError && typeof error.data === "string"
-          ? error.data
-          : CAST_FIZZLE,
-      );
+      setCastError(errorMessage(error, CAST_FIZZLE));
     } finally {
       setBusy(false);
     }
@@ -116,9 +99,16 @@ export default function DuelScreen() {
               ? "The Dummy falls. Your spellcraft holds."
               : "The Dummy lands the last blow."}
           </p>
-          <button type="button" className="cast-btn" onClick={rematch}>
-            Rematch
-          </button>
+          <div className="lobby-actions">
+            <button type="button" className="cast-btn" onClick={rematch}>
+              Rematch
+            </button>
+            {onBack ? (
+              <button type="button" className="ghost-btn" onClick={onBack}>
+                Lobby
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     );
@@ -128,7 +118,12 @@ export default function DuelScreen() {
     <div className={`duel-shell ${casting ? "is-casting" : ""}`}>
       <header className="duel-header">
         <p className="brand">Spell Duel</p>
-        <p className="tagline">Type a spell. Cast. Survive.</p>
+        <p className="tagline">Practice · Type a spell. Cast. Survive.</p>
+        {onBack ? (
+          <button type="button" className="ghost-btn header-back" onClick={onBack}>
+            Lobby
+          </button>
+        ) : null}
       </header>
 
       <div className="arena">

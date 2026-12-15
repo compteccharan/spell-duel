@@ -2,22 +2,22 @@
 
 - **Project:** Spell Duel
 - **Event:** Build Break
-- **What it does:** Typed-spell local 1v1 wizard duel vs Dummy with keyword scoring and Convex spell persistence.
+- **What it does:** Typed-spell wizard duels — Practice vs Dummy, plus live 1v1 rooms with shareable codes and alternating turns.
 - **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
 - **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
 - **Partner stack:** convex, sentry
-- **Convex features:** schema, indexes, query, mutation
+- **Convex features:** schema, indexes, query, mutation, realtime queries
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T07:55:00Z
+- **Last updated:** 2026-12-15T08:20:00Z
 
 ## Partner evidence
 
-- **Convex:** schema with players/rooms/duels/spells indexes, health query, castSpell mutation, pure scoring helper (`convex/schema.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/lib/scoring.ts`)
+- **Convex:** schema with players/rooms/duels/spells indexes, health query, castSpell + live room mutations/queries, pure scoring helper (`convex/schema.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/lib/scoring.ts`)
 - **Sentry:** browser tracing, session replay, and React 19 error handlers via Sentry.init (`src/main.tsx`, `package.json`)
 
 ## Log
@@ -36,3 +36,6 @@ Trail #14 fix pass: stable `spellDuel.guestId` + per-match id so echo history is
 
 ### 2026-12-15 - go live
 Deployed Convex functions to the prod deployment (curious-sardine-228) and hosted the Vite frontend on Vercel at https://spellduel.charancodes.com. The app does not call WorkOS yet; only the live-domain redirect, CORS and logout URLs were pre-registered in the WorkOS dashboard for the upcoming auth session.
+
+### 2026-12-15 - session 3 live rooms
+Lobby with Practice, Create Room, and Join by code (5-char codes, `?room=CODE` links). Server `createRoom` / `joinRoom` / `getRoom` / `castInRoom` / `rematch` / `leaveRoom` on guest identity; reactive HP/turn/last cast; input only on your turn; idempotent rematch. Alternating turns (host first; rematch loser-first) — see the header comment in `convex/rooms.ts`. Trail review: preserve custom display names on rejoin, mid-duel leave forfeits, shared UI helpers, and `scripts/check-room-flow.mts`. Follow-up: explicit lobby name updates (incl. back to Wizard), `closedByPlayerId` forfeit UI, drop unused `firstPlayerId`. Trail fix: optional duel `endReason` (`ko` | `forfeit`) so leave-after-KO does not show a forfeit victory. Convex features: schema, indexes, query, mutation, realtime queries (`convex/rooms.ts`, `convex/schema.ts`, `convex/lib/roomCode.ts`, `src/Lobby.tsx`, `src/RoomScreen.tsx`, `src/App.tsx`).
