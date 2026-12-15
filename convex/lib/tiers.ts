@@ -165,7 +165,7 @@ function nameMatchVariants(displayName: string): string[] {
   const trimmed = displayName.trim();
   if (!trimmed) return [];
   const out = [trimmed];
-  const stem = trimmed.replace(/ ?#\d{2}$/, "").trimEnd();
+  const stem = trimmed.replace(/ ?#\d{2,4}$/, "").trimEnd();
   if (stem && stem !== trimmed) out.push(stem);
   return out;
 }

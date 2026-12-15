@@ -269,12 +269,15 @@ async function openDuel(label: string) {
     workosUserId: sub,
   }) as {
     playerId: string;
-    mergedGuestIds: string[];
     wins: number;
     matchesPlayed: number;
     totalDamage: number;
   };
-  assert.ok(account.mergedGuestIds.includes(hostId));
+  const claim = convexRun("testHelpers:getGuestMergeClaim", {
+    guestId: hostId,
+  }) as { accountId: string } | null;
+  assert.ok(claim, "guestMerges claim should exist");
+  assert.equal(claim!.accountId, account.playerId);
   assert.equal(account.wins, (accountBefore.wins ?? 0) + guestAfterKo.wins);
   assert.equal(account.matchesPlayed, guestAfterKo.matchesPlayed);
   assert.ok(
@@ -432,9 +435,12 @@ async function openDuel(label: string) {
     wins: number;
     matchesPlayed: number;
     totalDamage: number;
-    mergedGuestIds: string[];
   };
-  assert.ok(accountAfter.mergedGuestIds.includes(guestId));
+  const rematchClaim = convexRun("testHelpers:getGuestMergeClaim", {
+    guestId,
+  }) as { accountId: string } | null;
+  assert.ok(rematchClaim, "guestMerges claim should persist after remerge");
+  assert.equal(rematchClaim!.accountId, accountAfter.playerId);
   assert.equal(
     accountAfter.wins,
     (accountAfterFirst.wins ?? 0) + guestAfter.wins,
@@ -505,6 +511,95 @@ async function openDuel(label: string) {
   assert.ok(authSnap.yourPlayerId);
   assert.notEqual(authSnap.host.playerId, spoofRow.playerId);
   assert.equal(authSnap.yourPlayerId, authSnap.host.playerId);
+}
+
+// --- self-duel merge: overlapping seats close duel as merged (no stats) ---
+{
+  const runTag = crypto.randomUUID().slice(0, 8);
+  const sub = subject();
+  const id = { subject: sub, name: `SelfMerge-${runTag}` };
+  convexRun("players:ensureAccount", {}, id);
+  const account = convexRun("testHelpers:getPlayerByWorkos", {
+    workosUserId: sub,
+  }) as {
+    playerId: string;
+    wins: number;
+    matchesPlayed: number;
+  };
+  const winsBefore = account.wins ?? 0;
+  const matchesBefore = account.matchesPlayed ?? 0;
+
+  const created = convexRun(
+    "rooms:createRoom",
+    { guestId: guest("ignored"), displayName: `SelfMerge-${runTag}` },
+    id,
+  ) as { code: string };
+
+  const guestId = guest("self-merge");
+  await client.mutation(api.rooms.joinRoom, {
+    code: created.code,
+    guestId,
+    displayName: `SelfGuest-${runTag}`,
+    explicit: true,
+  });
+  const snap = await client.query(api.rooms.getRoom, {
+    code: created.code,
+    guestId,
+  });
+  assert.ok(snap?.duel?.duelId, "self-merge: duel started");
+  const duelId = snap!.duel!.duelId;
+  assert.equal(snap!.duel!.status, "active");
+
+  const merged = convexRun("players:mergeGuest", { guestId }, id) as {
+    ok: boolean;
+    merged: boolean;
+  };
+  assert.equal(merged.ok, true);
+  assert.equal(merged.merged, true);
+
+  const duel = convexRun("testHelpers:getDuel", { duelId }) as {
+    status: string;
+    endReason: string | null;
+    statsAppliedAt: number | null;
+    player1Id: string;
+    player2Id: string;
+  };
+  assert.equal(duel.status, "finished");
+  assert.equal(duel.endReason, "merged");
+  assert.ok(duel.statsAppliedAt != null, "merged duel marks stats applied");
+  assert.notEqual(
+    duel.player1Id,
+    duel.player2Id,
+    "merge must not collapse both seats onto one player id",
+  );
+
+  const room = convexRun("testHelpers:getRoomByCode", {
+    code: created.code,
+  }) as {
+    status: string;
+    hostPlayerId: string;
+    challengerPlayerId: string | null;
+  };
+  assert.equal(room.status, "closed");
+  assert.equal(room.hostPlayerId, account.playerId);
+  assert.equal(room.challengerPlayerId, null);
+
+  const accountAfter = convexRun("testHelpers:getPlayerByWorkos", {
+    workosUserId: sub,
+  }) as { wins: number; matchesPlayed: number };
+  // Guest had no finished-match stats yet; merged duel must not add any.
+  assert.equal(accountAfter.wins, winsBefore);
+  assert.equal(accountAfter.matchesPlayed, matchesBefore);
+
+  const statsAgain = convexRun("testHelpers:applyDuelStats", { duelId }) as {
+    applied: boolean;
+  };
+  assert.equal(statsAgain.applied, false);
+
+  assert.equal(
+    convexRun("testHelpers:getPlayerByGuest", { guestId }),
+    null,
+  );
 }
 
 // --- KO via applyJudgementCore: stats once even if finish path re-run ---

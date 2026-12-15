@@ -215,6 +215,62 @@ export const countMatchHistoryByPlayer = internalQuery({
   },
 });
 
+/** Look up guestMerges claim by browser guest id. */
+export const getGuestMergeClaim = internalQuery({
+  args: { guestId: v.string() },
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("guestMerges")
+      .withIndex("by_guestId", (q) => q.eq("guestId", args.guestId.trim()))
+      .unique();
+    if (!row) return null;
+    return {
+      guestId: row.guestId,
+      accountId: row.accountId,
+      mergedAt: row.mergedAt,
+    };
+  },
+});
+
+/** Read a duel row for merge / endReason assertions. */
+export const getDuel = internalQuery({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return null;
+    return {
+      duelId: duel._id,
+      roomId: duel.roomId,
+      status: duel.status,
+      player1Id: duel.player1Id,
+      player2Id: duel.player2Id,
+      winnerId: duel.winnerId ?? null,
+      endReason: duel.endReason ?? null,
+      statsAppliedAt: duel.statsAppliedAt ?? null,
+    };
+  },
+});
+
+/** Read a room row for merge seat assertions. */
+export const getRoomByCode = internalQuery({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    const room = await ctx.db
+      .query("rooms")
+      .withIndex("by_code", (q) => q.eq("code", args.code.trim().toUpperCase()))
+      .unique();
+    if (!room) return null;
+    return {
+      roomId: room._id,
+      code: room.code,
+      status: room.status,
+      hostPlayerId: room.hostPlayerId,
+      challengerPlayerId: room.challengerPlayerId ?? null,
+      activeDuelId: room.activeDuelId ?? null,
+    };
+  },
+});
+
 /** Seed a judged spell onto a player for best-spell / damage / merge checks. */
 export const seedAppliedSpell = internalMutation({
   args: {

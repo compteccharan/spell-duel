@@ -19,7 +19,6 @@ export function newPlayerDefaults() {
     avatar: randomAvatarElement(),
     createdAt: now,
     updatedAt: now,
-    mergedGuestIds: [] as string[],
     wins: 0,
     losses: 0,
     matchesPlayed: 0,
@@ -69,17 +68,6 @@ export async function resolveActor(
   return await playerByGuest(ctx, guestId);
 }
 
-export async function requireActor(
-  ctx: DbCtx,
-  guestId: string | undefined,
-): Promise<Doc<"players">> {
-  const actor = await resolveActor(ctx, guestId);
-  if (!actor) {
-    throw new ConvexError("Sign in or provide a guest id.");
-  }
-  return actor;
-}
-
 export function rateLimitKeyForPlayer(player: Doc<"players">): string {
   return player.workosUserId ?? player.guestId ?? String(player._id);
 }
@@ -87,8 +75,9 @@ export function rateLimitKeyForPlayer(player: Doc<"players">): string {
 /**
  * Ensure a unique display name among players (case-insensitive).
  * Compares only against OTHER players' nameLower. Re-sending your own
- * current name never adds a suffix. Collisions append " #NN" (01–99).
- * Guest auto-names already end in " #NN" — bump that number, don't stack.
+ * current name never adds a suffix. Collisions try " #01"–"#99", then
+ * random 3–4 digit suffixes (bounded), then a short id fragment.
+ * Guest auto-names already end in a suffix — bump that, don't stack.
  */
 export async function allocateUniqueName(
   ctx: MutationCtx,
@@ -109,37 +98,63 @@ export async function allocateUniqueName(
     }
   }
 
+  // .first() tolerates duplicate legacy nameLower rows (.unique() would throw).
   const taken = async (candidateLower: string) => {
     const row = await ctx.db
       .query("players")
       .withIndex("by_nameLower", (q) => q.eq("nameLower", candidateLower))
-      .unique();
+      .first();
     if (!row) return false;
     if (excludePlayerId && row._id === excludePlayerId) return false;
     return true;
   };
 
-  if (!(await taken(baseLower))) {
-    return { displayName: base, nameLower: baseLower };
-  }
+  const tryCandidate = async (candidate: string) => {
+    const lower = nameKey(candidate);
+    if (await taken(lower)) return null;
+    return { displayName: candidate, nameLower: lower };
+  };
+
+  const withSuffix = (stem: string, suffix: string) => {
+    const room = 24 - (suffix.length + 2);
+    const trimmedStem = stem.slice(0, Math.max(2, room));
+    return `${trimmedStem} #${suffix}`;
+  };
+
+  const free = await tryCandidate(base);
+  if (free) return free;
 
   // Strip existing uniqueness marker so "Ember Whisper #42" → stem, not #42 #01.
   const stem = stripUniqueNameSuffix(base) || base;
 
   for (let i = 1; i <= 99; i++) {
     const suffix = i < 10 ? `0${i}` : String(i);
-    // Keep total ≤ 24: trim stem if needed for " #NN" (space + # + digits).
-    const room = 24 - (suffix.length + 2);
-    const trimmedStem = stem.slice(0, Math.max(2, room));
-    const candidate = `${trimmedStem} #${suffix}`;
-    const lower = nameKey(candidate);
-    if (!(await taken(lower))) {
-      return { displayName: candidate, nameLower: lower };
-    }
+    const hit = await tryCandidate(withSuffix(stem, suffix));
+    if (hit) return hit;
   }
 
-  const fallback = `${stem.slice(0, 17)} #${Math.floor(Math.random() * 90 + 10)}`;
-  return { displayName: fallback, nameLower: nameKey(fallback) };
+  // Expanded space: random 3–4 digit suffixes, collision-checked.
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const digits = attempt < 16 ? 3 : 4;
+    const max = 10 ** digits;
+    const n = Math.floor(Math.random() * max);
+    const suffix = String(n).padStart(digits, "0");
+    const hit = await tryCandidate(withSuffix(stem, suffix));
+    if (hit) return hit;
+  }
+
+  // Guaranteed-unique fallback: short id fragment (still ≤ 24 chars).
+  const frag = crypto.randomUUID().replace(/-/g, "").slice(0, 6);
+  const last = await tryCandidate(withSuffix(stem, frag));
+  if (last) return last;
+  // Extremely unlikely collision on a fresh uuid fragment — try one more.
+  const frag2 = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  const lastResort = withSuffix(stem, frag2);
+  const lower = nameKey(lastResort);
+  if (await taken(lower)) {
+    throw new ConvexError("Could not allocate a unique display name.");
+  }
+  return { displayName: lastResort, nameLower: lower };
 }
 
 export function identityDisplaySeed(identity: {
@@ -259,11 +274,16 @@ export async function ensureActorPlayer(
             sanitized,
             existing._id,
           );
-          await ctx.db.patch(existing._id, {
-            displayName: unique,
-            nameLower,
-            updatedAt: Date.now(),
-          });
+          if (
+            existing.displayName !== unique ||
+            existing.nameLower !== nameLower
+          ) {
+            await ctx.db.patch(existing._id, {
+              displayName: unique,
+              nameLower,
+              updatedAt: Date.now(),
+            });
+          }
         }
       }
       return existing._id;

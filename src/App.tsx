@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@workos-inc/authkit-react";
-import { useConvexAuth, useMutation } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import DuelScreen from "./DuelScreen";
 import Lobby from "./Lobby";
@@ -104,22 +104,42 @@ function useAccountBootstrap(onGuestRotated: (displayName: string) => void): {
 
 export default function App() {
   const { user, isLoading } = useAuth();
+  const { isAuthenticated } = useConvexAuth();
   const [screen, setScreen] = useState<Screen>(() => initialScreen());
   const [displayName, setDisplayName] = useState(() => getDisplayName());
+  // Once the user edits the lobby field, stop overwriting from profile.
+  const [nameEdited, setNameEdited] = useState(false);
   // Bump after merge rotates localStorage guest id so Lobby remounts with a fresh id.
   const [guestGeneration, setGuestGeneration] = useState(0);
 
+  const profile = useQuery(
+    api.players.getProfile,
+    isAuthenticated ? {} : "skip",
+  );
+
   function onDisplayNameChange(name: string) {
+    setNameEdited(true);
     setDisplayName(name);
     saveDisplayName(name);
   }
 
   function onGuestRotated(name: string) {
-    onDisplayNameChange(name);
+    setNameEdited(false);
+    setDisplayName(name);
+    saveDisplayName(name);
     setGuestGeneration((g) => g + 1);
   }
 
   const { ready: accountReady } = useAccountBootstrap(onGuestRotated);
+
+  // Signed-in lobby starts from the account displayName, not the device guest name.
+  useEffect(() => {
+    if (!isAuthenticated || nameEdited) return;
+    if (!profile?.displayName) return;
+    if (displayName === profile.displayName) return;
+    setDisplayName(profile.displayName);
+    saveDisplayName(profile.displayName);
+  }, [isAuthenticated, nameEdited, profile?.displayName, displayName]);
 
   // After AuthKit finishes /callback, restore lobby or pending room.
   // Room restore still waits for accountReady before RoomScreen mounts.

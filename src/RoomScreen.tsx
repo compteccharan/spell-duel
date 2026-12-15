@@ -396,6 +396,25 @@ export default function RoomScreen({
       );
     }
 
+    if (duel?.endReason === "merged") {
+      return (
+        <div className="duel-shell">
+          <MuteToggle />
+          <div className="result-panel">
+            <p className="brand">Spell Duel</p>
+            <h1 className="result-title">Duel closed</h1>
+            <p className="result-sub">
+              Your guest seat merged into this account, so the arena ended the
+              duel.
+            </p>
+            <button type="button" className="cast-btn" onClick={onLeave}>
+              Back to lobby
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (iWon) {
       const forfeited = duel?.endReason === "forfeit";
       return (

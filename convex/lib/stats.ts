@@ -114,6 +114,12 @@ export async function applyDuelStatsOnce(
     return { applied: false };
   }
 
+  // Merge-closed self-duels must never count toward career stats.
+  if (duel.endReason === "merged") {
+    await ctx.db.patch(duelId, { statsAppliedAt: Date.now() });
+    return { applied: false };
+  }
+
   const now = Date.now();
   const endReason = duel.endReason ?? "ko";
   const endedAt = duel.endedAt ?? now;

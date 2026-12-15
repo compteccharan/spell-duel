@@ -12,6 +12,8 @@ const endReasonValidator = v.union(
   v.literal("ko"),
   v.literal("forfeit"),
   v.literal("abandoned"),
+  /** Guest merged into an account that was the other seat — no stats. */
+  v.literal("merged"),
 );
 
 export default defineSchema({
@@ -26,7 +28,7 @@ export default defineSchema({
     nameLower: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
-    /** Guest ids already merged into this account (idempotent merge). */
+    /** Legacy merge list; idempotency now uses guestMerges. Kept optional for old rows. */
     mergedGuestIds: v.optional(v.array(v.string())),
     // Career stats (updated once per finished duel via statsAppliedAt).
     wins: v.optional(v.number()),

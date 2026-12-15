@@ -65,8 +65,8 @@ export function nameKey(displayName: string): string {
   return displayName.trim().toLowerCase();
 }
 
-/** Trailing uniqueness marker: " #03" (preferred) or legacy "#03". */
-const UNIQUE_SUFFIX_RE = / ?#\d{2}$/;
+/** Trailing uniqueness marker: " #03" / " #1234" (preferred) or legacy "#03". */
+const UNIQUE_SUFFIX_RE = / ?#\d{2,4}$/;
 
 /** Strip a trailing uniqueness suffix so guest auto-names are not double-suffixed. */
 export function stripUniqueNameSuffix(displayName: string): string {

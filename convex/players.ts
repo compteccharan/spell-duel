@@ -87,7 +87,7 @@ export const ensureAccount = mutation({
 
 /**
  * Merge a browser guest's history into the signed-in account once.
- * Idempotent via mergedGuestIds + guestMerges; rejects guests claimed elsewhere.
+ * Idempotent via guestMerges; rejects guests claimed elsewhere.
  */
 export const mergeGuest = mutation({
   args: { guestId: v.string() },
@@ -108,9 +108,6 @@ export const mergeGuest = mutation({
       account = (await ctx.db.get(playerId))!;
     }
 
-    const merged = account.mergedGuestIds ?? [];
-    const alreadyListed = merged.includes(guestId);
-
     // Another account already claimed this guest?
     const claimedElsewhere = await guestClaimedByOther(
       ctx,
@@ -121,12 +118,15 @@ export const mergeGuest = mutation({
       throw new ConvexError("That guest was already merged into another account.");
     }
 
+    const priorClaim = await guestMergeClaim(ctx, guestId);
+    const alreadyClaimedByUs = priorClaim?.accountId === account._id;
+
     const guest = await playerByGuest(ctx, guestId);
 
     // Same guestId was merged into this account earlier, but a guest row was
     // recreated (e.g. sign-out → play as guest → sign-in again). Fold the new
     // history in; still reject when claimed by a different account above.
-    if (alreadyListed) {
+    if (alreadyClaimedByUs) {
       if (!guest || guest._id === account._id) {
         return { ok: true as const, merged: false as const, reason: "already" };
       }
@@ -142,19 +142,11 @@ export const mergeGuest = mutation({
     if (!guest) {
       // Nothing to merge — still record so retries are no-ops.
       await recordGuestMergeClaim(ctx, guestId, account._id);
-      await ctx.db.patch(account._id, {
-        mergedGuestIds: [...merged, guestId],
-        updatedAt: Date.now(),
-      });
       return { ok: true as const, merged: false as const, reason: "missing" };
     }
 
     if (guest._id === account._id) {
       await recordGuestMergeClaim(ctx, guestId, account._id);
-      await ctx.db.patch(account._id, {
-        mergedGuestIds: [...merged, guestId],
-        updatedAt: Date.now(),
-      });
       return { ok: true as const, merged: false as const, reason: "self" };
     }
 
@@ -164,12 +156,7 @@ export const mergeGuest = mutation({
 
     await reassignGuestHistory(ctx, guest, account);
 
-    const refreshed = (await ctx.db.get(account._id))!;
     await recordGuestMergeClaim(ctx, guestId, account._id);
-    await ctx.db.patch(account._id, {
-      mergedGuestIds: [...(refreshed.mergedGuestIds ?? []), guestId],
-      updatedAt: Date.now(),
-    });
 
     // Remove guest row so its guestId index frees up.
     await ctx.db.delete(guest._id);
@@ -178,15 +165,22 @@ export const mergeGuest = mutation({
   },
 });
 
+async function guestMergeClaim(
+  ctx: MutationCtx,
+  guestId: string,
+): Promise<Doc<"guestMerges"> | null> {
+  return await ctx.db
+    .query("guestMerges")
+    .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
+    .unique();
+}
+
 async function recordGuestMergeClaim(
   ctx: MutationCtx,
   guestId: string,
   accountId: Id<"players">,
 ) {
-  const existing = await ctx.db
-    .query("guestMerges")
-    .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
-    .unique();
+  const existing = await guestMergeClaim(ctx, guestId);
   if (existing) {
     if (existing.accountId !== accountId) {
       throw new ConvexError("That guest was already merged into another account.");
@@ -205,10 +199,7 @@ async function guestClaimedByOther(
   guestId: string,
   excludePlayerId: Id<"players">,
 ): Promise<boolean> {
-  const claim = await ctx.db
-    .query("guestMerges")
-    .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
-    .unique();
+  const claim = await guestMergeClaim(ctx, guestId);
   if (claim && claim.accountId !== excludePlayerId) {
     return true;
   }
@@ -218,6 +209,36 @@ async function guestClaimedByOther(
     return true;
   }
   return false;
+}
+
+/**
+ * Guest and account share a room: vacate the guest seat, keep a valid host,
+ * and close the room so seats never collapse onto one player id.
+ */
+async function vacateOverlappingRoom(
+  ctx: MutationCtx,
+  room: Doc<"rooms">,
+  guestId: Id<"players">,
+  accountId: Id<"players">,
+) {
+  const patch: Partial<Doc<"rooms">> = {
+    status: "closed",
+    activeDuelId: undefined,
+  };
+  // Prefer account as host; clear challenger so both seats are not the account.
+  if (room.hostPlayerId === guestId || room.hostPlayerId === accountId) {
+    patch.hostPlayerId = accountId;
+  }
+  if (
+    room.challengerPlayerId === guestId ||
+    room.challengerPlayerId === accountId
+  ) {
+    patch.challengerPlayerId = undefined;
+  }
+  if (room.closedByPlayerId === guestId || room.closedByPlayerId == null) {
+    patch.closedByPlayerId = accountId;
+  }
+  await ctx.db.patch(room._id, patch);
 }
 
 async function reassignGuestHistory(
@@ -250,6 +271,62 @@ async function reassignGuestHistory(
     await ctx.db.patch(h._id, { playerId: accountId });
   }
 
+  // Duels first: overlapping seats (guest vs account) must not collapse into one id.
+  const duelIds = new Set<string>();
+  const skipDuelIds = new Set<string>();
+  const skipRoomIds = new Set<string>();
+  const now = Date.now();
+  const duelBatches = await Promise.all([
+    ctx.db
+      .query("duels")
+      .withIndex("by_player1Id", (q) => q.eq("player1Id", guestId))
+      .collect(),
+    ctx.db
+      .query("duels")
+      .withIndex("by_player2Id", (q) => q.eq("player2Id", guestId))
+      .collect(),
+  ]);
+  for (const rows of duelBatches) {
+    for (const duel of rows) {
+      if (duelIds.has(duel._id)) continue;
+      duelIds.add(duel._id);
+
+      const otherIsAccount =
+        (duel.player1Id === guestId && duel.player2Id === accountId) ||
+        (duel.player2Id === guestId && duel.player1Id === accountId);
+      if (otherIsAccount) {
+        skipDuelIds.add(duel._id);
+        skipRoomIds.add(duel.roomId);
+        if (duel.status === "active") {
+          await ctx.db.patch(duel._id, {
+            status: "finished",
+            endReason: "merged",
+            winnerId: undefined,
+            endedAt: now,
+            statsAppliedAt: now,
+            pendingCastId: undefined,
+            turnDeadline: undefined,
+          });
+          const room = await ctx.db.get(duel.roomId);
+          if (room && room.status !== "closed") {
+            await vacateOverlappingRoom(ctx, room, guestId, accountId);
+          }
+        }
+        continue;
+      }
+
+      const patch: Partial<Doc<"duels">> = {};
+      if (duel.player1Id === guestId) patch.player1Id = accountId;
+      if (duel.player2Id === guestId) patch.player2Id = accountId;
+      if (duel.turnPlayerId === guestId) patch.turnPlayerId = accountId;
+      if (duel.winnerId === guestId) patch.winnerId = accountId;
+      if (duel.firstPlayerId === guestId) patch.firstPlayerId = accountId;
+      if (Object.keys(patch).length > 0) {
+        await ctx.db.patch(duel._id, patch);
+      }
+    }
+  }
+
   // Rooms via player-role indexes (not table-order take(500)).
   const roomIds = new Set<string>();
   const roomBatches = await Promise.all([
@@ -274,6 +351,49 @@ async function reassignGuestHistory(
     for (const room of rows) {
       if (roomIds.has(room._id)) continue;
       roomIds.add(room._id);
+
+      const bothSeated =
+        (room.hostPlayerId === guestId &&
+          room.challengerPlayerId === accountId) ||
+        (room.hostPlayerId === accountId &&
+          room.challengerPlayerId === guestId);
+      if (bothSeated || skipRoomIds.has(room._id)) {
+        skipRoomIds.add(room._id);
+        // Always reconcile seats when both were participants (even if already closed).
+        if (
+          bothSeated ||
+          room.challengerPlayerId === guestId ||
+          room.hostPlayerId === guestId
+        ) {
+          await vacateOverlappingRoom(ctx, room, guestId, accountId);
+        } else if (room.closedByPlayerId === guestId) {
+          await ctx.db.patch(room._id, { closedByPlayerId: accountId });
+        }
+        // Active duel on this room may not yet be in skipDuelIds if indexes raced;
+        // close it without collapsing seats.
+        if (room.activeDuelId && !skipDuelIds.has(room.activeDuelId)) {
+          const duel = await ctx.db.get(room.activeDuelId);
+          if (
+            duel &&
+            duel.status === "active" &&
+            ((duel.player1Id === guestId && duel.player2Id === accountId) ||
+              (duel.player2Id === guestId && duel.player1Id === accountId))
+          ) {
+            skipDuelIds.add(duel._id);
+            await ctx.db.patch(duel._id, {
+              status: "finished",
+              endReason: "merged",
+              winnerId: undefined,
+              endedAt: now,
+              statsAppliedAt: now,
+              pendingCastId: undefined,
+              turnDeadline: undefined,
+            });
+          }
+        }
+        continue;
+      }
+
       const patch: Partial<Doc<"rooms">> = {};
       if (room.hostPlayerId === guestId) patch.hostPlayerId = accountId;
       if (room.challengerPlayerId === guestId) {
@@ -284,34 +404,6 @@ async function reassignGuestHistory(
       }
       if (Object.keys(patch).length > 0) {
         await ctx.db.patch(room._id, patch);
-      }
-    }
-  }
-
-  // Duels via player1 / player2 indexes (covers turn/winner/first on those rows).
-  const duelIds = new Set<string>();
-  const duelBatches = await Promise.all([
-    ctx.db
-      .query("duels")
-      .withIndex("by_player1Id", (q) => q.eq("player1Id", guestId))
-      .collect(),
-    ctx.db
-      .query("duels")
-      .withIndex("by_player2Id", (q) => q.eq("player2Id", guestId))
-      .collect(),
-  ]);
-  for (const rows of duelBatches) {
-    for (const duel of rows) {
-      if (duelIds.has(duel._id)) continue;
-      duelIds.add(duel._id);
-      const patch: Partial<Doc<"duels">> = {};
-      if (duel.player1Id === guestId) patch.player1Id = accountId;
-      if (duel.player2Id === guestId) patch.player2Id = accountId;
-      if (duel.turnPlayerId === guestId) patch.turnPlayerId = accountId;
-      if (duel.winnerId === guestId) patch.winnerId = accountId;
-      if (duel.firstPlayerId === guestId) patch.firstPlayerId = accountId;
-      if (Object.keys(patch).length > 0) {
-        await ctx.db.patch(duel._id, patch);
       }
     }
   }

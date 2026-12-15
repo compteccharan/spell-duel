@@ -450,7 +450,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     consecutiveFizzles?: number;
     status?: "finished";
     winnerId?: Id<"players">;
-    endReason?: "ko" | "forfeit" | "abandoned";
+    endReason?: "ko" | "forfeit" | "abandoned" | "merged";
     endedAt?: number;
   } = {
     turnPlayerId: foeId,
