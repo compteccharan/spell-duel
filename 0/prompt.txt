@@ -1,0 +1,28 @@
+Read AGENTS.md first. More Entire Trail #20 findings on this branch (session 6 accounts). They were written against the previous commit (before the AccountBootstrap refactor in App.tsx), so first check whether each still applies to the current code, then fix every one that does:
+
+[01M9WRQZJPFC]
+Freshness: current
+Severity:  low
+Confidence: 1.00
+Location: src/Lobby.tsx:88-90
+
+Applying `sanitizeClientName` on every change trims trailing whitespace (`src/lib/guest.ts:13-14`), so typing a space after a word immediately removes it from this controlled input. Users cannot normally type multiword display names, although pasted multiword names work. Keep the editable value intact and trim it on blur or submission.
+
+[01M9WRQZJARY]
+Freshness: current
+Severity:  medium
+Confidence: 0.99
+Location: convex/players.ts:152-155
+
+After a successful merge, signing out and playing as a guest again recreates a player with the same browser guest ID: `src/lib/guest.ts:19-24` keeps that ID permanently, and `ensureGuestPlayer` permits recreating the deleted row. Signing back into the same account then returns here without transferring the new stats or room membership. Rotate the browser guest ID after migration, or make idempotency distinguish newly created guest records from the already-merged record.
+
+[01M9WRQZJ75C]
+Freshness: current
+Severity:  high
+Confidence: 0.97
+Location: src/App.tsx:55
+
+When an existing account signs in from a guest's active room and Convex authentication is ready before the restored room loads, this mounts RoomScreen before transferring its guest membership. RoomScreen automatically attempts to join (`src/RoomScreen.tsx:92-105`), receives “Room is full,” and renders an error without AuthBar (`src/RoomScreen.tsx:322-343`), so the only account/merge initialization (`src/components/AuthBar.tsx:51-62`) never runs. Complete account initialization and guest merging before restoring the room, independently of its rendered header.
+
+Guidance: High: ensure account bootstrap (ensureAccount + mergeGuest) completes before any room is restored/joined when signed in; gate RoomScreen (and Practice) rendering on bootstrap being done (show a short "Preparing your account..." state), and make RoomScreen's error states still allow the header/sign-out. If the signed-in account is already a seat in the room after the merge, rejoin works without "Room is full". Medium: after a successful merge, rotate the browser guest id (new guestId + new fun name in localStorage) so a later guest session creates a fresh guest, and also make mergeGuest handle a guest row that was recreated after an earlier merge into the SAME account (merge the new history too, still idempotent; a guestId merged into a different account still cannot be merged). Low: keep the raw value in the name input while typing; sanitize/trim on blur and submit only. Add assertions to scripts/check-accounts.mts for the medium case (merge, recreate guest with same id, merge again into same account moves the new stats; into another account is rejected).
+Then run npx convex dev --once, npm run build, and every check script (check-lib, check-judge, check-timer, check-room-flow, check-accounts, check-room-code); CONVEX_URL is in the environment; never read .env files. Report outputs and per-finding changes. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
