@@ -48,7 +48,27 @@ async function expectReject(
 const hostId = guest("host");
 const foeId = guest("foe");
 const thirdId = guest("third");
+const renameId = guest("rename");
 const strong = "fire ice bolt shadow arcane";
+
+// Explicit lobby create can rename, including back to the default "Wizard".
+await client.mutation(api.rooms.createRoom, {
+  guestId: renameId,
+  displayName: "CustomRename",
+});
+const renamed = await client.mutation(api.rooms.createRoom, {
+  guestId: renameId,
+  displayName: "Wizard",
+});
+const renameSnap = await client.query(api.rooms.getRoom, {
+  code: renamed.code,
+  guestId: renameId,
+});
+assert.equal(
+  renameSnap!.host!.displayName,
+  "Wizard",
+  "explicit create can change name back to Wizard",
+);
 
 const created = await client.mutation(api.rooms.createRoom, {
   guestId: hostId,
@@ -61,10 +81,11 @@ const joined = await client.mutation(api.rooms.joinRoom, {
   code,
   guestId: foeId,
   displayName: "FoeFlow",
+  explicit: true,
 });
 assert.equal(joined.role, "challenger");
 
-// Second join from the same guest is a cheap no-op.
+// Automatic rejoin must not wipe a custom name when "Wizard" is passed.
 const rejoined = await client.mutation(api.rooms.joinRoom, {
   code,
   guestId: foeId,
@@ -79,6 +100,7 @@ await expectReject(
       code,
       guestId: thirdId,
       displayName: "Third",
+      explicit: true,
     }),
   "full",
 );
@@ -88,6 +110,11 @@ assert.ok(snap?.duel?.status === "active", "duel starts on join");
 assert.equal(snap!.duel!.player1Hp, 100);
 assert.equal(snap!.duel!.player2Hp, 100);
 assert.equal(snap!.duel!.turnPlayerId, snap!.host!.playerId);
+assert.equal(
+  snap!.challenger!.displayName,
+  "FoeFlow",
+  "auto-rejoin with Wizard preserves custom name",
+);
 
 // Non-turn cast rejected (challenger before host opens).
 await expectReject(
@@ -154,7 +181,7 @@ snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
 assert.equal(snap!.duel!.status, "active");
 assert.equal(snap!.duel!.duelId, rematchA.duelId);
 
-// Mid-duel leave forfeits: opponent wins, room closes.
+// Mid-duel leave forfeits: opponent wins, room closes, closedByPlayerId set.
 await client.mutation(api.rooms.leaveRoom, {
   roomCode: code,
   guestId: hostId,
@@ -169,6 +196,11 @@ assert.equal(
   afterLeave!.duel!.winnerId,
   afterLeave!.challenger!.playerId,
   "remaining player wins on forfeit",
+);
+assert.equal(
+  afterLeave!.closedByPlayerId,
+  afterLeave!.host!.playerId,
+  "leaveRoom records closedByPlayerId",
 );
 
 console.log("check-room-flow: ok");

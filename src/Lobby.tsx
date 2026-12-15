@@ -44,7 +44,12 @@ export default function Lobby({
     setBusy(true);
     setError(null);
     try {
-      const result = await joinRoom({ code, guestId, displayName });
+      const result = await joinRoom({
+        code,
+        guestId,
+        displayName,
+        explicit: true,
+      });
       onEnterRoom(result.code);
     } catch (err) {
       setError(errorMessage(err, "Could not join room."));

@@ -189,15 +189,51 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     );
   }
 
+  const me = room.yourPlayerId;
+  const duel = room.duel;
+  const finished = duel?.status === "finished";
+  const iWon = Boolean(finished && me != null && duel?.winnerId === me);
+
+  // Closed rooms: victory/forfeit first, then who closed, then generic close.
   if (room.status === "closed") {
+    if (iWon) {
+      return (
+        <div className="duel-shell">
+          <div className="result-panel">
+            <p className="brand">Spell Duel</p>
+            <h1 className="result-title">Victory</h1>
+            <p className="result-sub">
+              Your rival left the duel (forfeit).
+            </p>
+            <button type="button" className="cast-btn" onClick={onLeave}>
+              Back to lobby
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (me != null && room.closedByPlayerId === me) {
+      return (
+        <div className="duel-shell">
+          <div className="result-panel">
+            <p className="brand">Spell Duel</p>
+            <h1 className="result-title">You left the room</h1>
+            <p className="result-sub">The room is closed.</p>
+            <button type="button" className="cast-btn" onClick={onLeave}>
+              Back to lobby
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="duel-shell">
         <div className="result-panel">
           <p className="brand">Spell Duel</p>
-          <h1 className="result-title">Opponent left</h1>
-          <p className="result-sub">
-            The room closed — your rival left the duel (forfeit).
-          </p>
+          <h1 className="result-title">Room closed</h1>
+          <p className="result-sub">This room is no longer open.</p>
           <button type="button" className="cast-btn" onClick={onLeave}>
             Back to lobby
           </button>
@@ -206,8 +242,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     );
   }
 
-  const me = room.yourPlayerId;
-  const waiting = room.status === "waiting" || !room.challenger || !room.duel;
+  const waiting = room.status === "waiting" || !room.challenger || !duel;
 
   if (waiting) {
     return (
@@ -237,15 +272,12 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     );
   }
 
-  const duel = room.duel!;
   const hostName = room.host?.displayName ?? "Host";
   const foeName = room.challenger?.displayName ?? "Challenger";
   const iAmHost = me === room.host?.playerId;
   const myHp = iAmHost ? duel.player1Hp : duel.player2Hp;
   const foeHp = iAmHost ? duel.player2Hp : duel.player1Hp;
   const myTurn = me !== null && duel.turnPlayerId === me;
-  const finished = duel.status === "finished";
-  const iWon = finished && duel.winnerId === me;
 
   if (finished) {
     return (

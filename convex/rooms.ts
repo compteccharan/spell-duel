@@ -10,23 +10,26 @@ const MAX_CODE_ATTEMPTS = 12;
 const DEFAULT_DISPLAY_NAME = "Wizard";
 
 /*
- * Turn model: ALTERNATING (host first; rematch loser-first / flip firstPlayer).
- * Why not simultaneous? Two typists racing invites draws and double-casts; Convex
- * mutations are serializable so a turnPlayerId check is trivial and fair.
+ * Turn model: ALTERNATING — host first on the opening duel; rematch goes first
+ * to the previous loser. Why not simultaneous? Two typists racing invites draws
+ * and double-casts; Convex mutations are serializable so a turnPlayerId check
+ * is trivial and fair.
  */
 
 async function ensurePlayer(
   ctx: MutationCtx,
   guestId: string,
   displayName: string,
+  opts?: { explicit?: boolean },
 ): Promise<Id<"players">> {
   const trimmedGuest = guestId.trim();
   if (!trimmedGuest || trimmedGuest.length > 80) {
     throw new ConvexError("Invalid guest id.");
   }
   const name = displayName.trim().slice(0, 40) || DEFAULT_DISPLAY_NAME;
-  // Auto-rejoin often passes the default "Wizard"; never wipe a custom name.
-  const explicitCustomName = name !== DEFAULT_DISPLAY_NAME;
+  // Lobby create/join (explicit) may set or clear a custom name, including
+  // back to the default. Automatic rejoin must not wipe a saved name.
+  const explicit = opts?.explicit === true;
 
   const existing = await ctx.db
     .query("players")
@@ -34,7 +37,7 @@ async function ensurePlayer(
     .unique();
 
   if (existing) {
-    if (explicitCustomName && existing.displayName !== name) {
+    if (explicit && existing.displayName !== name) {
       await ctx.db.patch(existing._id, { displayName: name });
     }
     return existing._id;
@@ -80,7 +83,7 @@ function hpField(duel: Doc<"duels">, playerId: Id<"players">): "player1Hp" | "pl
 async function startDuel(
   ctx: MutationCtx,
   room: Doc<"rooms">,
-  firstPlayerId: Id<"players">,
+  turnPlayerId: Id<"players">,
 ): Promise<Id<"duels">> {
   if (!room.challengerPlayerId) {
     throw new ConvexError("Room is not ready.");
@@ -93,8 +96,7 @@ async function startDuel(
     status: "active",
     player1Hp: START_HP,
     player2Hp: START_HP,
-    turnPlayerId: firstPlayerId,
-    firstPlayerId,
+    turnPlayerId,
     startedAt: Date.now(),
   });
   await ctx.db.patch(room._id, {
@@ -119,7 +121,9 @@ export const createRoom = mutation({
     displayName: v.string(),
   },
   handler: async (ctx, args) => {
-    const hostPlayerId = await ensurePlayer(ctx, args.guestId, args.displayName);
+    const hostPlayerId = await ensurePlayer(ctx, args.guestId, args.displayName, {
+      explicit: true,
+    });
 
     for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
       const code = makeRoomCode((max) => Math.floor(Math.random() * max));
@@ -148,6 +152,9 @@ export const joinRoom = mutation({
     code: v.string(),
     guestId: v.string(),
     displayName: v.string(),
+    // Lobby join sets true so a submitted name (incl. Wizard/empty→default)
+    // updates the stored player. RoomScreen auto-rejoin omits / passes false.
+    explicit: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const normalized = args.code.trim().toUpperCase();
@@ -163,23 +170,26 @@ export const joinRoom = mutation({
       throw new ConvexError("This room is closed.");
     }
 
+    const explicit = args.explicit === true;
+
     // Cheap idempotent re-entry when RoomScreen mounts after Lobby already joined.
     const seated = await playerByGuest(ctx, args.guestId);
     if (seated && room.hostPlayerId === seated._id) {
+      if (explicit) {
+        await ensurePlayer(ctx, args.guestId, args.displayName, { explicit: true });
+      }
       return { code: room.code, role: "host" as const };
     }
     if (seated && room.challengerPlayerId === seated._id) {
+      if (explicit) {
+        await ensurePlayer(ctx, args.guestId, args.displayName, { explicit: true });
+      }
       return { code: room.code, role: "challenger" as const };
     }
 
-    const playerId = await ensurePlayer(ctx, args.guestId, args.displayName);
-
-    if (room.hostPlayerId === playerId) {
-      return { code: room.code, role: "host" as const };
-    }
-    if (room.challengerPlayerId === playerId) {
-      return { code: room.code, role: "challenger" as const };
-    }
+    const playerId = await ensurePlayer(ctx, args.guestId, args.displayName, {
+      explicit,
+    });
 
     if (room.challengerPlayerId || room.status === "ready") {
       throw new ConvexError("Room is full.");
@@ -263,6 +273,7 @@ export const getRoom = query({
       code: room.code,
       status: room.status,
       yourPlayerId,
+      closedByPlayerId: room.closedByPlayerId ?? null,
       host: host
         ? { playerId: host._id, displayName: host.displayName }
         : null,
@@ -278,7 +289,6 @@ export const getRoom = query({
             player1Hp: duel.player1Hp,
             player2Hp: duel.player2Hp,
             turnPlayerId: duel.turnPlayerId,
-            firstPlayerId: duel.firstPlayerId,
             winnerId: duel.winnerId ?? null,
             startedAt: duel.startedAt,
             endedAt: duel.endedAt ?? null,
@@ -412,18 +422,19 @@ export const rematch = mutation({
       throw new ConvexError("You are not in this room.");
     }
 
-    let firstPlayerId: Id<"players"> = room.hostPlayerId;
+    // Opening rematch without a prior duel: host first (same as join).
+    let turnPlayerId: Id<"players"> = room.hostPlayerId;
     if (room.activeDuelId) {
       const current = await ctx.db.get(room.activeDuelId);
       if (current?.status === "active") {
         return { duelId: current._id, reused: true as const };
       }
       if (current) {
-        firstPlayerId = rematchFirstPlayer(current);
+        turnPlayerId = rematchFirstPlayer(current);
       }
     }
 
-    const duelId = await startDuel(ctx, room, firstPlayerId);
+    const duelId = await startDuel(ctx, room, turnPlayerId);
     return { duelId, reused: false as const };
   },
 });
@@ -463,7 +474,10 @@ export const leaveRoom = mutation({
       }
     }
 
-    await ctx.db.patch(room._id, { status: "closed" });
+    await ctx.db.patch(room._id, {
+      status: "closed",
+      closedByPlayerId: player._id,
+    });
     return { ok: true as const };
   },
 });

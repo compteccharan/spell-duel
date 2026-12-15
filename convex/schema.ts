@@ -22,6 +22,8 @@ export default defineSchema({
       v.literal("closed"),
     ),
     activeDuelId: v.optional(v.id("duels")),
+    // Set by leaveRoom when the room closes (who left / closed it).
+    closedByPlayerId: v.optional(v.id("players")),
     createdAt: v.number(),
   })
     .index("by_code", ["code"])
@@ -35,11 +37,12 @@ export default defineSchema({
     status: v.union(v.literal("active"), v.literal("finished")),
     player1Hp: v.number(),
     player2Hp: v.number(),
-    // Alternating turns: whose cast is accepted next. Convex mutations are
-    // serializable, so a turn check here is race-free (unlike simultaneous).
+    // Alternating turns: host goes first on the opening duel; rematch gives
+    // the previous loser the first cast. Convex mutations are serializable,
+    // so a turn check here is race-free (unlike simultaneous).
     turnPlayerId: v.id("players"),
-    // Who opened this duel; rematch prefers the previous loser, else flips this.
-    firstPlayerId: v.id("players"),
+    // Legacy optional: older rows may still carry this; new duels omit it.
+    firstPlayerId: v.optional(v.id("players")),
     winnerId: v.optional(v.id("players")),
     startedAt: v.number(),
     endedAt: v.optional(v.number()),
