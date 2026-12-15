@@ -197,13 +197,16 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   // Closed rooms: victory/forfeit first, then who closed, then generic close.
   if (room.status === "closed") {
     if (iWon) {
+      const forfeited = duel?.endReason === "forfeit";
       return (
         <div className="duel-shell">
           <div className="result-panel">
             <p className="brand">Spell Duel</p>
             <h1 className="result-title">Victory</h1>
             <p className="result-sub">
-              Your rival left the duel (forfeit).
+              {forfeited
+                ? "Your rival left the duel (forfeit)."
+                : "Your rival left the room."}
             </p>
             <button type="button" className="cast-btn" onClick={onLeave}>
               Back to lobby

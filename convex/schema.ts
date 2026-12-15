@@ -44,6 +44,8 @@ export default defineSchema({
     // Legacy optional: older rows may still carry this; new duels omit it.
     firstPlayerId: v.optional(v.id("players")),
     winnerId: v.optional(v.id("players")),
+    // Optional so pre-existing finished rows remain valid.
+    endReason: v.optional(v.union(v.literal("ko"), v.literal("forfeit"))),
     startedAt: v.number(),
     endedAt: v.optional(v.number()),
   })

@@ -290,6 +290,7 @@ export const getRoom = query({
             player2Hp: duel.player2Hp,
             turnPlayerId: duel.turnPlayerId,
             winnerId: duel.winnerId ?? null,
+            endReason: duel.endReason ?? null,
             startedAt: duel.startedAt,
             endedAt: duel.endedAt ?? null,
           }
@@ -375,6 +376,7 @@ export const castInRoom = mutation({
       turnPlayerId: Id<"players">;
       status?: "finished";
       winnerId?: Id<"players">;
+      endReason?: "ko" | "forfeit";
       endedAt?: number;
     } = {
       turnPlayerId: foeId,
@@ -384,6 +386,7 @@ export const castInRoom = mutation({
     if (nextFoeHp <= 0) {
       patch.status = "finished";
       patch.winnerId = caster._id;
+      patch.endReason = "ko";
       patch.endedAt = Date.now();
     }
 
@@ -441,7 +444,8 @@ export const rematch = mutation({
 
 /**
  * Leave a room. Closes the room in one patch. Leaving mid-duel forfeits:
- * the active duel finishes with the opponent as winner before the room closes.
+ * the active duel finishes with the opponent as winner and endReason
+ * "forfeit". Leaving after a KO only closes the room (endReason stays "ko").
  */
 export const leaveRoom = mutation({
   args: {
@@ -468,6 +472,7 @@ export const leaveRoom = mutation({
           await ctx.db.patch(duel._id, {
             status: "finished",
             winnerId,
+            endReason: "forfeit",
             endedAt: Date.now(),
           });
         }

@@ -155,21 +155,83 @@ while (snap!.duel!.status === "active") {
 
 assert.equal(snap!.duel!.status, "finished");
 assert.ok(snap!.duel!.winnerId, "winner set");
+assert.equal(snap!.duel!.endReason, "ko", "KO sets endReason ko");
 assert.ok(
   snap!.duel!.player1Hp === 0 || snap!.duel!.player2Hp === 0,
   "someone at 0 HP",
 );
 
-const finishedDuelId = snap!.duel!.duelId;
-const rematchA = await client.mutation(api.rooms.rematch, {
+const koWinnerId = snap!.duel!.winnerId!;
+const koWinnerIsHost = koWinnerId === snap!.host!.playerId;
+const koLoserGuest = koWinnerIsHost ? foeId : hostId;
+const koWinnerGuest = koWinnerIsHost ? hostId : foeId;
+
+// Loser leaves after KO: room closes, duel stays finished with endReason ko.
+await client.mutation(api.rooms.leaveRoom, {
   roomCode: code,
-  guestId: hostId,
+  guestId: koLoserGuest,
+});
+const afterKoLeave = await client.query(api.rooms.getRoom, {
+  code,
+  guestId: koWinnerGuest,
+});
+assert.equal(afterKoLeave!.status, "closed");
+assert.equal(afterKoLeave!.duel!.status, "finished");
+assert.equal(afterKoLeave!.duel!.winnerId, koWinnerId, "KO winner unchanged");
+assert.equal(
+  afterKoLeave!.duel!.endReason,
+  "ko",
+  "leave after KO does not rewrite endReason",
+);
+
+// Fresh room for rematch + mid-duel forfeit checks.
+const host2 = guest("host2");
+const foe2 = guest("foe2");
+const created2 = await client.mutation(api.rooms.createRoom, {
+  guestId: host2,
+  displayName: "HostFlow2",
+});
+const code2 = created2.code;
+await client.mutation(api.rooms.joinRoom, {
+  code: code2,
+  guestId: foe2,
+  displayName: "FoeFlow2",
+  explicit: true,
+});
+snap = await client.query(api.rooms.getRoom, { code: code2, guestId: host2 });
+assert.equal(snap!.duel!.status, "active");
+
+// Finish once so rematch has a prior duel, then rematch.
+guard = 0;
+while (snap!.duel!.status === "active") {
+  assert.ok(guard++ < 40, "second duel should finish within 40 casts");
+  const turnId = snap!.duel!.turnPlayerId;
+  const casterGuest =
+    turnId === snap!.host!.playerId
+      ? host2
+      : turnId === snap!.challenger!.playerId
+        ? foe2
+        : null;
+  assert.ok(casterGuest, "turn player is in the room");
+  await client.mutation(api.rooms.castInRoom, {
+    roomCode: code2,
+    guestId: casterGuest!,
+    text: `${strong} rematch-${guard}`,
+  });
+  snap = await client.query(api.rooms.getRoom, { code: code2, guestId: host2 });
+}
+assert.equal(snap!.duel!.endReason, "ko");
+const finishedDuelId2 = snap!.duel!.duelId;
+
+const rematchA = await client.mutation(api.rooms.rematch, {
+  roomCode: code2,
+  guestId: host2,
 });
 const rematchB = await client.mutation(api.rooms.rematch, {
-  roomCode: code,
-  guestId: foeId,
+  roomCode: code2,
+  guestId: foe2,
 });
-assert.notEqual(rematchA.duelId, finishedDuelId, "rematch starts a new duel");
+assert.notEqual(rematchA.duelId, finishedDuelId2, "rematch starts a new duel");
 assert.equal(
   rematchA.duelId,
   rematchB.duelId,
@@ -177,18 +239,18 @@ assert.equal(
 );
 assert.equal(rematchB.reused, true);
 
-snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
+snap = await client.query(api.rooms.getRoom, { code: code2, guestId: host2 });
 assert.equal(snap!.duel!.status, "active");
 assert.equal(snap!.duel!.duelId, rematchA.duelId);
 
-// Mid-duel leave forfeits: opponent wins, room closes, closedByPlayerId set.
+// Mid-duel leave forfeits: opponent wins, room closes, endReason forfeit.
 await client.mutation(api.rooms.leaveRoom, {
-  roomCode: code,
-  guestId: hostId,
+  roomCode: code2,
+  guestId: host2,
 });
 const afterLeave = await client.query(api.rooms.getRoom, {
-  code,
-  guestId: foeId,
+  code: code2,
+  guestId: foe2,
 });
 assert.equal(afterLeave!.status, "closed");
 assert.equal(afterLeave!.duel!.status, "finished");
@@ -196,6 +258,11 @@ assert.equal(
   afterLeave!.duel!.winnerId,
   afterLeave!.challenger!.playerId,
   "remaining player wins on forfeit",
+);
+assert.equal(
+  afterLeave!.duel!.endReason,
+  "forfeit",
+  "mid-duel leave sets endReason forfeit",
 );
 assert.equal(
   afterLeave!.closedByPlayerId,
