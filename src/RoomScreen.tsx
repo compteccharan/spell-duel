@@ -135,7 +135,8 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     };
   }, [roomOpen]);
 
-  // Rematch / new duel: invalidate pending cast timers from the prior match.
+  // Rematch / new duel: reset presentation on every client when duel id changes
+  // (clicking rematch alone only resets the initiator; observers must too).
   const duelId = room?.duel?.duelId ?? null;
   useEffect(() => {
     if (!duelId) return;
@@ -146,7 +147,12 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     if (lastDuelIdRef.current !== duelId) {
       lastDuelIdRef.current = duelId;
       bumpEpoch();
+      castBaselineReady.current = false;
+      resultSoundRef.current = false;
+      setLastSeenCastAt(null);
       setFloats([]);
+      setYouState("idle");
+      setFoeState("idle");
       setCasting(false);
       setFxElement(null);
       setImpactKind(null);

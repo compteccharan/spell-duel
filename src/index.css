@@ -673,10 +673,22 @@ body {
     flex-direction: column;
   }
 
+  /* stacked fighters need vertical room; landscape aspect clips the upper HP */
   .arena-scene {
     width: min(100vw - 1rem, 960px);
     height: auto;
-    aspect-ratio: 960 / 540;
+    aspect-ratio: auto;
+    min-height: 520px;
+    max-height: none;
+  }
+
+  .arena-scene__stage {
+    align-items: stretch;
+  }
+
+  .arena-on-scene {
+    padding-top: 0.75rem;
+    align-self: stretch;
   }
 
   .sd-hp {

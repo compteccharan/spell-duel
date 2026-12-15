@@ -289,7 +289,9 @@
   /* one-shot effects: keep a tiny finite animation so animationend still fires */
   .sd-sprite.is-cast { animation: sd-cast-rm .01s step-end 1; }
   .sd-sprite.is-hit, .sd-sprite--rival.is-hit { animation: sd-hit-rm .01s linear 1; }
-  .sd-fx.is-play, .sd-reveal, .sd-dmg { animation-name: sd-fade-rm !important; animation-duration: .6s !important; animation-timing-function: linear !important; }
+  /* transient FX may fade out; persistent announcer (.sd-reveal) must end visible */
+  .sd-fx.is-play, .sd-dmg { animation-name: sd-fade-rm !important; animation-duration: .6s !important; animation-timing-function: linear !important; }
+  .sd-reveal { animation: sd-reveal-rm .35s linear both !important; }
   .sd-scene.is-shake { animation: none; } .sd-scene.is-flash::before { animation-duration: .01s; }
   .sd-hp__fill, .sd-hp__trail { transition: none; }
   .sd-tier--mythic.sd-glow { filter: drop-shadow(0 0 10px var(--tier-glow)); }
@@ -298,3 +300,4 @@
 @keyframes sd-cast-rm { 0% { background-position-x: calc(var(--fw) * -3); opacity: 1; } 100% { background-position-x: calc(var(--fw) * -3); opacity: 1; } }
 @keyframes sd-hit-rm { 0% { opacity: 1; filter: none; } 100% { opacity: 1; filter: none; } }
 @keyframes sd-fade-rm { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes sd-reveal-rm { 0% { opacity: 0; } 100% { opacity: 1; } }

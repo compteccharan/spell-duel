@@ -100,9 +100,6 @@ export function useCastSequence() {
   return {
     schedule,
     bumpEpoch,
-    clearTimers,
     runCastSequence,
-    /** Current epoch snapshot (for pairing later schedule calls). */
-    epoch: () => matchEpochRef.current,
   };
 }
