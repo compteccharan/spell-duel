@@ -15,11 +15,14 @@ import {
 } from "./lib/guest";
 import { unlockAudio } from "./audio/sfx";
 
-type Screen =
+type PlayScreen =
   | { kind: "lobby" }
   | { kind: "practice" }
-  | { kind: "room"; code: string }
-  | { kind: "profile" }
+  | { kind: "room"; code: string };
+
+type Screen =
+  | PlayScreen
+  | { kind: "profile"; returnTo: PlayScreen }
   | { kind: "callback" };
 
 function readRoomFromUrl(): string | null {
@@ -132,13 +135,13 @@ export default function App() {
 
   const { ready: accountReady } = useAccountBootstrap(onGuestRotated);
 
-  // Signed-in lobby starts from the account displayName, not the device guest name.
+  // Seed lobby input from account name in React state only — do not overwrite
+  // the device guest name in localStorage (needed after sign-out).
   useEffect(() => {
     if (!isAuthenticated || nameEdited) return;
     if (!profile?.displayName) return;
     if (displayName === profile.displayName) return;
     setDisplayName(profile.displayName);
-    saveDisplayName(profile.displayName);
   }, [isAuthenticated, nameEdited, profile?.displayName, displayName]);
 
   // After AuthKit finishes /callback, restore lobby or pending room.
@@ -157,7 +160,12 @@ export default function App() {
 
   useEffect(() => {
     if (screen.kind === "room") setRoomInUrl(screen.code);
-    else if (screen.kind !== "callback") setRoomInUrl(null);
+    else if (
+      screen.kind === "profile" &&
+      screen.returnTo.kind === "room"
+    ) {
+      setRoomInUrl(screen.returnTo.code);
+    } else if (screen.kind !== "callback") setRoomInUrl(null);
   }, [screen]);
 
   useEffect(() => {
@@ -194,13 +202,27 @@ export default function App() {
       </div>
     );
   } else if (screen.kind === "profile") {
-    body = <ProfileScreen onBack={() => setScreen({ kind: "lobby" })} />;
+    const back = screen.returnTo;
+    body = (
+      <ProfileScreen
+        onBack={() => setScreen(back)}
+        backLabel={
+          back.kind === "room"
+            ? "Back to room"
+            : back.kind === "practice"
+              ? "Back to practice"
+              : "Back to lobby"
+        }
+      />
+    );
   } else if (screen.kind === "practice") {
     body = (
       <DuelScreen
         displayName={displayName}
         onBack={() => setScreen({ kind: "lobby" })}
-        onProfile={() => setScreen({ kind: "profile" })}
+        onProfile={() =>
+          setScreen({ kind: "profile", returnTo: { kind: "practice" } })
+        }
       />
     );
   } else if (screen.kind === "room") {
@@ -209,7 +231,12 @@ export default function App() {
         code={screen.code}
         displayName={displayName}
         onLeave={() => setScreen({ kind: "lobby" })}
-        onProfile={() => setScreen({ kind: "profile" })}
+        onProfile={() =>
+          setScreen({
+            kind: "profile",
+            returnTo: { kind: "room", code: screen.code },
+          })
+        }
       />
     );
   } else {
@@ -220,7 +247,9 @@ export default function App() {
         onDisplayNameChange={onDisplayNameChange}
         onPractice={() => setScreen({ kind: "practice" })}
         onEnterRoom={(code) => setScreen({ kind: "room", code })}
-        onProfile={() => setScreen({ kind: "profile" })}
+        onProfile={() =>
+          setScreen({ kind: "profile", returnTo: { kind: "lobby" } })
+        }
       />
     );
   }

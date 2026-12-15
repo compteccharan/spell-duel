@@ -13,14 +13,13 @@ import {
   type Tier,
   DEFAULT_OPPONENT_NAME,
   clampTier,
-  ensureCasterPlaceholder,
-  ensureOpponentPlaceholder,
   fallbackNarration,
   fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
   isEpicPlus,
   isTier,
+  narrationWithNamePlaceholders,
   sanitizeNarration,
   sanitizeOpponentName,
   tierFromBaseDamage,
@@ -342,10 +341,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
   );
   const displayTemplate =
     cacheTemplate ??
-    ensureOpponentPlaceholder(
-      ensureCasterPlaceholder(args.narration, casterName),
-      opponentName,
-    );
+    narrationWithNamePlaceholders(args.narration, casterName, opponentName);
   const narration = fillNarrationTemplate(
     displayTemplate,
     casterName,

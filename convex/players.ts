@@ -211,6 +211,23 @@ async function guestClaimedByOther(
   return false;
 }
 
+/** Close an active guest↔account duel without awarding a winner or stats. */
+async function finishMergedOverlapDuel(
+  ctx: MutationCtx,
+  duelId: Id<"duels">,
+  now: number,
+) {
+  await ctx.db.patch(duelId, {
+    status: "finished",
+    endReason: "merged",
+    winnerId: undefined,
+    endedAt: now,
+    statsAppliedAt: now,
+    pendingCastId: undefined,
+    turnDeadline: undefined,
+  });
+}
+
 /**
  * Guest and account share a room: vacate the guest seat, keep a valid host,
  * and close the room so seats never collapse onto one player id.
@@ -273,7 +290,6 @@ async function reassignGuestHistory(
 
   // Duels first: overlapping seats (guest vs account) must not collapse into one id.
   const duelIds = new Set<string>();
-  const skipDuelIds = new Set<string>();
   const skipRoomIds = new Set<string>();
   const now = Date.now();
   const duelBatches = await Promise.all([
@@ -295,18 +311,9 @@ async function reassignGuestHistory(
         (duel.player1Id === guestId && duel.player2Id === accountId) ||
         (duel.player2Id === guestId && duel.player1Id === accountId);
       if (otherIsAccount) {
-        skipDuelIds.add(duel._id);
         skipRoomIds.add(duel.roomId);
         if (duel.status === "active") {
-          await ctx.db.patch(duel._id, {
-            status: "finished",
-            endReason: "merged",
-            winnerId: undefined,
-            endedAt: now,
-            statsAppliedAt: now,
-            pendingCastId: undefined,
-            turnDeadline: undefined,
-          });
+          await finishMergedOverlapDuel(ctx, duel._id, now);
           const room = await ctx.db.get(duel.roomId);
           if (room && room.status !== "closed") {
             await vacateOverlappingRoom(ctx, room, guestId, accountId);
@@ -369,28 +376,8 @@ async function reassignGuestHistory(
         } else if (room.closedByPlayerId === guestId) {
           await ctx.db.patch(room._id, { closedByPlayerId: accountId });
         }
-        // Active duel on this room may not yet be in skipDuelIds if indexes raced;
-        // close it without collapsing seats.
-        if (room.activeDuelId && !skipDuelIds.has(room.activeDuelId)) {
-          const duel = await ctx.db.get(room.activeDuelId);
-          if (
-            duel &&
-            duel.status === "active" &&
-            ((duel.player1Id === guestId && duel.player2Id === accountId) ||
-              (duel.player2Id === guestId && duel.player1Id === accountId))
-          ) {
-            skipDuelIds.add(duel._id);
-            await ctx.db.patch(duel._id, {
-              status: "finished",
-              endReason: "merged",
-              winnerId: undefined,
-              endedAt: now,
-              statsAppliedAt: now,
-              pendingCastId: undefined,
-              turnDeadline: undefined,
-            });
-          }
-        }
+        // Overlapping active duels were already closed in the duel index loop
+        // above (same mutation transaction — no index race).
         continue;
       }
 

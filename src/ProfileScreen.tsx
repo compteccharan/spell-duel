@@ -9,6 +9,7 @@ import { playUiClick } from "./audio/sfx";
 
 type Props = {
   onBack: () => void;
+  backLabel?: string;
 };
 
 function fmtDate(ms: number): string {
@@ -23,7 +24,10 @@ function fmtDate(ms: number): string {
   }
 }
 
-export default function ProfileScreen({ onBack }: Props) {
+export default function ProfileScreen({
+  onBack,
+  backLabel = "Back to lobby",
+}: Props) {
   const [guestId] = useState(() => getGuestId());
   const ensureGuest = useMutation(api.players.ensureGuest);
   const profile = useQuery(api.players.getProfile, { guestId });
@@ -47,7 +51,7 @@ export default function ProfileScreen({ onBack }: Props) {
             onBack();
           }}
         >
-          Back to lobby
+          {backLabel}
         </button>
       </header>
 

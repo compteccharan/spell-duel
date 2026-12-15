@@ -35,10 +35,12 @@ export const castSpell = mutation({
       throw new ConvexError("Player key must be 80 characters or fewer.");
     }
 
+    // Lobby/Practice displayName is an explicit identity edit, same as rooms.
     const playerId = await ensureActorPlayer(
       ctx,
       args.guestId,
       args.displayName ?? "Wizard",
+      { explicit: true },
     );
     const playerDoc = await ctx.db.get(playerId);
     if (!playerDoc) {

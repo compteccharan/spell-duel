@@ -193,6 +193,28 @@ import {
     !suffixed!.includes("AttackerName") && !suffixed!.includes("CacheHost"),
     `suffixed scrub leaked a name: ${suffixed}`,
   );
+
+  // Shared stems (#01/#02): replace both full names before any stem scrub.
+  const shared = toCacheNarrationTemplate(
+    "Ember Whisper #01 blasted Ember Whisper #02 with a spark",
+    "Ember Whisper #01",
+    "Ember Whisper #02",
+  );
+  assert.ok(shared, "shared-stem full names must still yield a cache template");
+  assert.equal(
+    shared,
+    `${CASTER_TOKEN} blasted ${OPPONENT_TOKEN} with a spark`,
+    `shared-stem scrub corrupted suffixes: ${shared}`,
+  );
+  const sharedFilled = fillNarrationTemplate(
+    shared!,
+    "Ember Whisper #01",
+    "Ember Whisper #02",
+  );
+  assert.equal(
+    sharedFilled,
+    "Ember Whisper #01 blasted Ember Whisper #02 with a spark",
+  );
 }
 
 console.log("check-lib: ok");
