@@ -7,16 +7,16 @@ type Props = {
   paused?: boolean;
   /** Server turnMs from getRoom when in a live room; defaults to shared constant. */
   turnMs?: number;
-  /** When false, skip countdown ticks (e.g. muted UX still drains visually). */
-  enableTicks?: boolean;
 };
 
-/** Countdown ring driven by server turnDeadline; keeps draining under reduced motion. */
+/**
+ * Countdown ring driven by server turnDeadline; keeps draining under reduced motion.
+ * Tick SFX always fire from here; mute is handled inside sfx.ts.
+ */
 export default function TurnTimer({
   deadline,
   paused,
   turnMs = TURN_MS,
-  enableTicks = true,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const lastTickSec = useRef<number | null>(null);
@@ -50,7 +50,7 @@ export default function TurnTimer({
   const urgent = remaining < 5000 && !paused && deadline != null;
 
   useEffect(() => {
-    if (!enableTicks || paused || deadline == null) return;
+    if (paused || deadline == null) return;
     if (remaining <= 0) {
       if (lastTickSec.current !== 0) {
         lastTickSec.current = 0;
@@ -62,7 +62,7 @@ export default function TurnTimer({
       lastTickSec.current = wholeSec;
       playTick(wholeSec);
     }
-  }, [enableTicks, paused, deadline, remaining, wholeSec]);
+  }, [paused, deadline, remaining, wholeSec]);
 
   // stroke-dashoffset: 0 full → 100 empty (pathLength=100)
   const dashOffset = 100 - pct;

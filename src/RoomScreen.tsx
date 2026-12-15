@@ -28,13 +28,16 @@ import {
   playCast,
   playDefeat,
   playFizzle,
-  playImpact,
-  playTierReveal,
   playUiClick,
   playVictory,
   startAmbient,
   stopAmbient,
 } from "./audio/sfx";
+import {
+  CAST_SEQ,
+  isEpicPlus,
+  useCastSequence,
+} from "./lib/useCastSequence";
 
 type Props = {
   code: string;
@@ -46,10 +49,6 @@ function roomLink(code: string): string {
   const url = new URL(window.location.href);
   url.searchParams.set("room", code);
   return url.toString();
-}
-
-function epicPlus(tier: string | null | undefined): boolean {
-  return tier === "epic" || tier === "legendary" || tier === "mythic";
 }
 
 export default function RoomScreen({ code, displayName, onLeave }: Props) {
@@ -80,6 +79,8 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   const castBaselineReady = useRef(false);
   const resultSoundRef = useRef(false);
   const ambientOn = useRef(false);
+  const lastDuelIdRef = useRef<string | null>(null);
+  const { schedule, bumpEpoch, runCastSequence } = useCastSequence();
 
   useEffect(() => {
     if (room === undefined) return;
@@ -134,6 +135,26 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     };
   }, [roomOpen]);
 
+  // Rematch / new duel: invalidate pending cast timers from the prior match.
+  const duelId = room?.duel?.duelId ?? null;
+  useEffect(() => {
+    if (!duelId) return;
+    if (lastDuelIdRef.current === null) {
+      lastDuelIdRef.current = duelId;
+      return;
+    }
+    if (lastDuelIdRef.current !== duelId) {
+      lastDuelIdRef.current = duelId;
+      bumpEpoch();
+      setFloats([]);
+      setCasting(false);
+      setFxElement(null);
+      setImpactKind(null);
+      setShake(false);
+      setFlash(false);
+    }
+  }, [duelId, bumpEpoch]);
+
   // Damage floats + FX: baseline from first snapshot so reload does not replay old casts.
   useEffect(() => {
     if (!room || room.status === "closed") return;
@@ -161,9 +182,6 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     const side: "you" | "dummy" = iAmCaster ? "dummy" : "you";
     const id = Date.now() + Math.random();
     setFloats((prev) => [...prev, { id, value: cast.damage, side }]);
-    window.setTimeout(() => {
-      setFloats((prev) => prev.filter((f) => f.id !== id));
-    }, 900);
 
     const el = resolveCastElement(cast.elements, cast.text);
     const tier = (cast.tier as SpellTier | null) ?? "common";
@@ -175,37 +193,37 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
 
     // Own cast already played playCast on submit; opponent casts need it here.
     if (!iAmCaster) playCast(el);
-    window.setTimeout(() => playTierReveal(tier), 320);
-    if (tier === "common" && cast.damage <= 8) {
-      window.setTimeout(() => playFizzle(), 180);
-    }
-
-    if (epicPlus(tier)) {
-      setShake(true);
-      setFlash(true);
-      window.setTimeout(() => {
-        setShake(false);
-        setFlash(false);
-      }, 500);
-    }
 
     const fx = impactFxForElement(el, tier);
-    window.setTimeout(() => {
-      if (iAmCaster) {
-        setFoeState("hit");
-      } else {
-        setYouState("hit");
-      }
-      setImpactKind(fx);
-      setImpactKey((k) => k + 1);
-      playImpact(tier);
-    }, 520);
+    const epoch = runCastSequence({
+      tier,
+      damage: cast.damage,
+      onEpicPulse: () => {
+        setShake(true);
+        setFlash(true);
+      },
+      onEpicPulseEnd: () => {
+        setShake(false);
+        setFlash(false);
+      },
+      onImpact: () => {
+        if (iAmCaster) setFoeState("hit");
+        else setYouState("hit");
+        setImpactKind(fx);
+        setImpactKey((k) => k + 1);
+      },
+      onCleanup: () => {
+        setCasting(false);
+        setFxElement(null);
+      },
+    });
 
-    window.setTimeout(() => {
-      setCasting(false);
-      setFxElement(null);
-    }, 900);
-  }, [room, lastSeenCastAt]);
+    schedule(
+      CAST_SEQ.cleanupMs,
+      () => setFloats((prev) => prev.filter((f) => f.id !== id)),
+      epoch,
+    );
+  }, [room, lastSeenCastAt, runCastSequence, schedule]);
 
   // Victory / defeat once when duel finishes (not on page load of a finished room).
   useEffect(() => {
@@ -256,6 +274,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
 
   async function onRematch() {
     playUiClick();
+    bumpEpoch();
     setBusy(true);
     setCastError(null);
     setSpell("");
@@ -265,6 +284,11 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
     resultSoundRef.current = false;
     setYouState("idle");
     setFoeState("idle");
+    setCasting(false);
+    setFxElement(null);
+    setImpactKind(null);
+    setShake(false);
+    setFlash(false);
     try {
       await rematch({ roomCode: code, guestId });
     } catch (err) {
@@ -503,11 +527,11 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
 
   const lastTier = room.lastCast?.tier as SpellTier | undefined;
   const youRune =
-    lastTier && epicPlus(lastTier) && room.lastCast?.casterPlayerId === me
+    lastTier && isEpicPlus(lastTier) && room.lastCast?.casterPlayerId === me
       ? "gold"
       : "violet";
   const foeRune =
-    lastTier && epicPlus(lastTier) && room.lastCast?.casterPlayerId !== me
+    lastTier && isEpicPlus(lastTier) && room.lastCast?.casterPlayerId !== me
       ? "gold"
       : "ember";
 
