@@ -105,7 +105,8 @@ body {
 .arena {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* minmax(0,…) lets side tracks shrink below 320px HP frame min-content */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 1rem 1.5rem;
   align-items: end;
   width: min(720px, 100%);
@@ -129,6 +130,7 @@ body {
   gap: 0.4rem;
   position: relative;
   z-index: 2;
+  min-width: 0;
 }
 
 .fighter-label {
@@ -142,8 +144,8 @@ body {
 
 .sd-hp {
   max-width: 100%;
-  transform: scale(0.85);
-  transform-origin: center top;
+  /* zoom shrinks the layout box (unlike transform: scale) so grid tracks can fit */
+  zoom: 0.85;
 }
 
 .hp-text {
@@ -752,6 +754,55 @@ body {
   left: 18%;
 }
 
+/* Mid widths: dual 320px HP frames overflow the clipped scene when only
+   paint-scaled. Shrink layout boxes (zoom) and tighten the HUD grid. */
+@media (max-width: 900px) {
+  .arena {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 0.35rem 0.55rem;
+    padding: 0.75rem 0.35rem 0.55rem;
+    width: 100%;
+  }
+
+  .arena-on-scene {
+    padding-top: 0.75rem;
+    max-width: 100%;
+  }
+
+  .fighter {
+    gap: 0.25rem;
+  }
+
+  .fighter-label {
+    font-size: 0.8rem;
+    letter-spacing: 0.1em;
+  }
+
+  .vs {
+    padding-bottom: 1rem;
+    font-size: 0.95rem;
+  }
+
+  .arena-scene .sd-duelist,
+  .arena-scene .sd-sprite {
+    --s: 4 !important;
+  }
+
+  .arena-scene .sd-hp {
+    zoom: 0.55;
+  }
+
+  .hp-text {
+    font-size: 0.75rem;
+  }
+
+  .arena-rune--you,
+  .arena-rune--foe {
+    --rs: min(160px, 24vw) !important;
+    bottom: 5%;
+  }
+}
+
 /* Narrow phones: keep side-by-side fighters (do not stack). Must follow
    .arena-scene rules above so aspect-ratio / max-height actually win. */
 @media (max-width: 520px) {
@@ -768,7 +819,7 @@ body {
   }
 
   .arena {
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     gap: 0.25rem 0.4rem;
     padding: 0.5rem 0.25rem 0.4rem;
     width: 100%;
@@ -781,7 +832,6 @@ body {
 
   .fighter {
     gap: 0.2rem;
-    min-width: 0;
   }
 
   .fighter-label {
@@ -802,7 +852,6 @@ body {
 
   /* zoom shrinks layout box (unlike transform) so bars fit half-width */
   .arena-scene .sd-hp {
-    transform: none;
     zoom: 0.45;
   }
 
