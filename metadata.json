@@ -1,0 +1,24 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9W8E8FCH3J1SPPS1NH4E2R2",
+  "strategy": "manual-commit",
+  "branch": "cursor/build-break-setup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "convex/_generated/api.d.ts",
+    "convex/lib/scoring.ts",
+    "convex/schema.ts",
+    "convex/spells.ts",
+    "hackathon.md",
+    "index.html",
+    "src/App.tsx",
+    "src/DuelScreen.tsx",
+    "src/index.css"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "prompt": "/0/prompt.txt"
+    }
+  ]
+}

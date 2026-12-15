@@ -1,0 +1,21 @@
+Read AGENTS.md first and use entire-graph to explore the code. Read hackathon.md to see what''s done.
+
+Goal: the core Spell Duel loop, playable LOCALLY on one screen. No AI calls, no login, no rooms yet.
+
+Build:
+1. A duel screen with two wizards (You vs Dummy), HP bars starting at 100, and a text box to type a spell plus a Cast button (Enter also casts).
+2. convex/lib/scoring.ts: a pure function baseDamage(spell: string) that runs instantly. Rules: element keywords (fire, ice, lightning, shadow, arcane... about 10 elements, 3-5 words each) add damage; combos of 2+ different elements add a bonus; length helps up to a cap (so long spam isn''t rewarded); repeated words are penalized. Clamp the result to 5-30. Add a few unit-style examples in comments.
+3. A Convex mutation castSpell that saves the spell to the spells table (text, player, damage, createdAt) and returns the damage. The UI calls it, subtracts HP, and shows a floating damage number plus a short cast animation (CSS only).
+4. The Dummy hits back with a random 5-15 after each cast. Whoever hits 0 HP first loses, then show a win/lose screen with a Rematch button.
+5. A dark fantasy look: simple, clean and readable. No heavy libraries.
+6. Make the type check and build pass, then add this session to hackathon.md.
+
+Rules: no API keys in chat, don''t read .env files, don''t commit or push. Keep files small, and tell me in one line what each new file does. At the end, tell me exactly how to test it in 3 steps.
+
+---
+
+Execute the selected diff-tab commit-and-create-pull-request action.
+
+Use the `gh` CLI (e.g. `gh pr create` or `gh pr create --draft`) to create the PR after pushing, or `gh pr edit` to update the existing PR if one already exists for this branch.
+
+If a push or pull request command fails because git or the forge''s CLI can''t authenticate, stop: tell the user which command failed and its error, and ask how they want to continue. Don''t look for credentials yourself (environment variables, git credential helpers and stores, SSH keys, CLI config files); signing in is up to the user. To sign in, point them only to the forge CLI''s own sign-in command or their own credential setup, never to a token in a remote URL or any other file.
