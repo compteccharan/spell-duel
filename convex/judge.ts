@@ -9,15 +9,14 @@ import { GoogleGenAI } from "@google/genai";
 import {
   TIERS,
   type Tier,
-  bandDamage,
   CASTER_TOKEN,
   clampTier,
   fallbackNarration,
+  fillCaster,
   fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
   isTier,
-  narrationTemplateFromLine,
   tierFromBaseDamage,
 } from "./lib/tiers";
 import { baseDamage, cacheKey } from "./lib/scoring";
@@ -89,18 +88,10 @@ function applyCaps(
   const inj = injectionCapTier(spellText);
   if (inj) tier = clampTier(tier, inj);
 
-  const template = judgement.narration.includes(CASTER_TOKEN)
-    ? judgement.narration
-    : narrationTemplateFromLine(judgement.narration, casterName);
   return {
     tier,
     multiplier: Math.max(0, Math.min(1, judgement.multiplier)),
-    narration: fillNarrationTemplate(
-      template.includes(CASTER_TOKEN)
-        ? template
-        : `${CASTER_TOKEN} ${template}`.replace(/\s+/g, " ").trim(),
-      casterName,
-    ),
+    narration: fillCaster(judgement.narration, casterName),
   };
 }
 
@@ -384,7 +375,7 @@ export const previewSpell = internalAction({
     const damage = finalJudgedDamage({
       tier: judgement.tier,
       multiplier: judgement.multiplier,
-      baseDamage: bandDamage(judgement.tier, 0),
+      baseDamage: baseApprox,
       repeated: false,
       priorEpicPlusSameKey: 0,
       priorMythicSameKey: 0,

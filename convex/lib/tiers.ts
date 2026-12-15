@@ -3,7 +3,7 @@ import {
   CROSS_CAST_PENALTY,
   MAX_HIT,
   MIN_DAMAGE,
-} from "./scoring";
+} from "./scoring.ts";
 
 export const TIERS = [
   "common",
@@ -146,12 +146,35 @@ export function narrationTemplateFromLine(
   );
 }
 
+/**
+ * Ensure narration is a cacheable template with {caster}.
+ * Replaces a filled caster name when present; prefixes the token if missing.
+ */
+export function ensureCasterPlaceholder(
+  narration: string,
+  casterName: string,
+): string {
+  const raw = narration.includes(CASTER_TOKEN)
+    ? narration
+    : narrationTemplateFromLine(narration, casterName);
+  if (raw.includes(CASTER_TOKEN)) return raw;
+  return `${CASTER_TOKEN} ${raw}`.replace(/\s+/g, " ").trim();
+}
+
 export function fillNarrationTemplate(
   template: string,
   casterName: string,
 ): string {
   return sanitizeNarration(
     template.split(CASTER_TOKEN).join(casterName),
+    casterName,
+  );
+}
+
+/** ensureCasterPlaceholder + fillNarrationTemplate in one step. */
+export function fillCaster(narration: string, casterName: string): string {
+  return fillNarrationTemplate(
+    ensureCasterPlaceholder(narration, casterName),
     casterName,
   );
 }

@@ -39,7 +39,7 @@ const CROSS_CAST_PENALTY = 10;
 const MIN_DAMAGE = 5;
 const MAX_DAMAGE = 30;
 
-export { START_HP, TURN_MS } from "./constants";
+export { START_HP, TURN_MS } from "./constants.ts";
 /** Hard cap on a single judged hit. */
 export const MAX_HIT = 60;
 
@@ -49,11 +49,6 @@ export function tokenize(spell: string): string[] {
     .replace(/[^a-z\s]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
-}
-
-/** Echo key from the same tokens the scorer uses ("fire!" ≡ "fire"). */
-export function echoKey(spell: string): string {
-  return tokenize(spell).join(" ");
 }
 
 /**
@@ -106,7 +101,6 @@ export function baseDamage(
   recentSpells: string[] = [],
 ): { damage: number; repeated: boolean } {
   const words = tokenize(spell);
-  // Unicode-preserving echo identity (ASCII echoKey collapses CJK to "").
   const key = cacheKey(spell);
   const repeated =
     key !== "" &&

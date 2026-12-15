@@ -11,15 +11,14 @@ import { TURN_MS } from "./lib/constants";
 import { cacheKey, elementsForSpell } from "./lib/scoring";
 import {
   type Tier,
-  CASTER_TOKEN,
   clampTier,
+  ensureCasterPlaceholder,
   fallbackNarration,
   fillNarrationTemplate,
   finalJudgedDamage,
   injectionCapTier,
   isEpicPlus,
   isTier,
-  narrationTemplateFromLine,
   sanitizeNarration,
   tierFromBaseDamage,
   tierValidator,
@@ -284,12 +283,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
       (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
   }
   const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
-  const rawTemplate = args.narration.includes(CASTER_TOKEN)
-    ? args.narration
-    : narrationTemplateFromLine(args.narration, casterName);
-  const template = rawTemplate.includes(CASTER_TOKEN)
-    ? rawTemplate
-    : `${CASTER_TOKEN} ${rawTemplate}`.replace(/\s+/g, " ").trim();
+  const template = ensureCasterPlaceholder(args.narration, casterName);
   const narration = fillNarrationTemplate(template, casterName);
   const base = spell.baseDamage ?? spell.damage;
   const repeated = spell.repeated ?? false;
