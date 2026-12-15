@@ -8,7 +8,8 @@ function tierRank(tier: Tier | null | undefined): number {
   return TIERS.indexOf(tier);
 }
 
-function isBetterSpell(
+/** True when `a` outranks `b` by tier, then by damage. */
+export function isBetterSpell(
   a: { tier: Tier | null; damage: number },
   b: { tier: Tier | null; damage: number },
 ): boolean {

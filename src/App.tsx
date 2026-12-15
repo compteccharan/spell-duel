@@ -1,15 +1,50 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@workos-inc/authkit-react";
+import { useConvexAuth, useMutation } from "convex/react";
+import { api } from "../convex/_generated/api";
 import DuelScreen from "./DuelScreen";
 import Lobby from "./Lobby";
 import ProfileScreen from "./ProfileScreen";
 import RoomScreen from "./RoomScreen";
 import {
   getDisplayName,
+  getGuestId,
   saveDisplayName,
   takePendingRoom,
 } from "./lib/guest";
 import { unlockAudio } from "./audio/sfx";
+
+/**
+ * One ensureAccount + mergeGuest per sign-in (not per AuthBar mount / screen).
+ * ensureAccount only seeds displayName on create; never renames existing accounts.
+ */
+function AccountBootstrap() {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const ensureAccount = useMutation(api.players.ensureAccount);
+  const mergeGuest = useMutation(api.players.mergeGuest);
+
+  useEffect(() => {
+    if (!isAuthenticated || isLoading) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        await ensureAccount({});
+        if (cancelled) return;
+        const guestId = getGuestId();
+        if (guestId) {
+          await mergeGuest({ guestId });
+        }
+      } catch {
+        // Non-fatal: guest play still works; retry on next auth readiness.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isLoading, ensureAccount, mergeGuest]);
+
+  return null;
+}
 
 type Screen =
   | { kind: "lobby" }
@@ -79,8 +114,9 @@ export default function App() {
     saveDisplayName(name);
   }
 
+  let body: ReactNode;
   if (screen.kind === "callback") {
-    return (
+    body = (
       <div className="duel-shell">
         <header className="duel-header">
           <p className="brand">Spell Duel</p>
@@ -88,24 +124,18 @@ export default function App() {
         </header>
       </div>
     );
-  }
-
-  if (screen.kind === "profile") {
-    return <ProfileScreen onBack={() => setScreen({ kind: "lobby" })} />;
-  }
-
-  if (screen.kind === "practice") {
-    return (
+  } else if (screen.kind === "profile") {
+    body = <ProfileScreen onBack={() => setScreen({ kind: "lobby" })} />;
+  } else if (screen.kind === "practice") {
+    body = (
       <DuelScreen
         displayName={displayName}
         onBack={() => setScreen({ kind: "lobby" })}
         onProfile={() => setScreen({ kind: "profile" })}
       />
     );
-  }
-
-  if (screen.kind === "room") {
-    return (
+  } else if (screen.kind === "room") {
+    body = (
       <RoomScreen
         code={screen.code}
         displayName={displayName}
@@ -113,15 +143,22 @@ export default function App() {
         onProfile={() => setScreen({ kind: "profile" })}
       />
     );
+  } else {
+    body = (
+      <Lobby
+        displayName={displayName}
+        onDisplayNameChange={onDisplayNameChange}
+        onPractice={() => setScreen({ kind: "practice" })}
+        onEnterRoom={(code) => setScreen({ kind: "room", code })}
+        onProfile={() => setScreen({ kind: "profile" })}
+      />
+    );
   }
 
   return (
-    <Lobby
-      displayName={displayName}
-      onDisplayNameChange={onDisplayNameChange}
-      onPractice={() => setScreen({ kind: "practice" })}
-      onEnterRoom={(code) => setScreen({ kind: "room", code })}
-      onProfile={() => setScreen({ kind: "profile" })}
-    />
+    <>
+      <AccountBootstrap />
+      {body}
+    </>
   );
 }

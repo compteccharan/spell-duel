@@ -48,6 +48,16 @@ export default defineSchema({
     .index("by_guestId", ["guestId"])
     .index("by_nameLower", ["nameLower"]),
 
+  /**
+   * Indexed claim that a browser guestId was merged into an account.
+   * Survives guest-row deletion so a second account cannot re-claim.
+   */
+  guestMerges: defineTable({
+    guestId: v.string(),
+    accountId: v.id("players"),
+    mergedAt: v.number(),
+  }).index("by_guestId", ["guestId"]),
+
   rooms: defineTable({
     code: v.string(),
     hostPlayerId: v.id("players"),
@@ -63,7 +73,10 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_code", ["code"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_hostPlayerId", ["hostPlayerId"])
+    .index("by_challengerPlayerId", ["challengerPlayerId"])
+    .index("by_closedByPlayerId", ["closedByPlayerId"]),
 
   duels: defineTable({
     roomId: v.id("rooms"),
@@ -96,7 +109,9 @@ export default defineSchema({
     statsAppliedAt: v.optional(v.number()),
   })
     .index("by_roomId", ["roomId"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_player1Id", ["player1Id"])
+    .index("by_player2Id", ["player2Id"]),
 
   spells: defineTable({
     text: v.string(),

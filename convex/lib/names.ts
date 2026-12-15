@@ -31,8 +31,6 @@ const NOUNS = [
   "Veil",
 ] as const;
 
-export { SPELL_ELEMENTS, type SpellElementId };
-
 export function randomAvatarElement(
   rand: () => number = Math.random,
 ): SpellElementId {

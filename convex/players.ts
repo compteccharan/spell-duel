@@ -1,40 +1,19 @@
-import { mutation, query, internalMutation } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ConvexError, v } from "convex/values";
 import {
-  allocateUniqueName,
   ensureGuestPlayer,
   identityDisplaySeed,
+  insertAuthPlayer,
   playerByAuth,
   playerByGuest,
   resolveActor,
 } from "./lib/identity";
 import { isSpellElement } from "./lib/elements";
-import {
-  randomAvatarElement,
-  sanitizeDisplayName,
-} from "./lib/names";
-import { applyDuelStatsOnce } from "./lib/stats";
-import { TIERS, type Tier, isTier } from "./lib/tiers";
-
-function emptyStats() {
-  const now = Date.now();
-  return {
-    avatar: randomAvatarElement(),
-    createdAt: now,
-    updatedAt: now,
-    mergedGuestIds: [] as string[],
-    wins: 0,
-    losses: 0,
-    matchesPlayed: 0,
-    totalDamage: 0,
-    practiceCasts: 0,
-    currentWinStreak: 0,
-    bestWinStreak: 0,
-    elementCounts: {} as Record<string, number>,
-  };
-}
+import { sanitizeDisplayName } from "./lib/names";
+import { isBetterSpell } from "./lib/stats";
+import { isTier } from "./lib/tiers";
 
 function favoriteElement(
   counts: Record<string, number> | undefined,
@@ -58,12 +37,12 @@ function winRate(wins: number, losses: number): number {
 }
 
 /**
- * Create or update the signed-in player from ctx.auth identity.
- * Never trusts client-sent WorkOS ids.
+ * Create the signed-in player from ctx.auth identity.
+ * Display-name seed is used only on create — never overwrites an existing name.
  */
 export const ensureAccount = mutation({
   args: {
-    /** Optional preferred display name; sanitized server-side. */
+    /** Optional preferred display name; sanitized server-side. Seed on create only. */
     displayName: v.optional(v.string()),
     avatar: v.optional(v.string()),
   },
@@ -75,10 +54,6 @@ export const ensureAccount = mutation({
 
     const existing = await playerByAuth(ctx);
     const now = Date.now();
-    const seed =
-      (args.displayName
-        ? sanitizeDisplayName(args.displayName)
-        : null) ?? identityDisplaySeed(identity);
 
     let avatar =
       args.avatar && isSpellElement(args.avatar)
@@ -86,14 +61,8 @@ export const ensureAccount = mutation({
         : undefined;
 
     if (existing) {
-      const { displayName, nameLower } = await allocateUniqueName(
-        ctx,
-        seed,
-        existing._id,
-      );
+      // Never overwrite displayName from WorkOS / client seed.
       const patch: Partial<Doc<"players">> = {
-        displayName,
-        nameLower,
         updatedAt: now,
         isGuest: false,
         workosUserId: identity.subject,
@@ -103,15 +72,14 @@ export const ensureAccount = mutation({
       return { playerId: existing._id, created: false as const };
     }
 
-    const { displayName, nameLower } = await allocateUniqueName(ctx, seed);
-    const stats = emptyStats();
-    if (avatar) stats.avatar = avatar;
-    const playerId = await ctx.db.insert("players", {
-      displayName,
-      nameLower,
-      isGuest: false,
-      workosUserId: identity.subject,
-      ...stats,
+    const seed =
+      (args.displayName
+        ? sanitizeDisplayName(args.displayName)
+        : null) ?? identityDisplaySeed(identity);
+
+    const playerId = await insertAuthPlayer(ctx, identity, {
+      displayNameSeed: seed,
+      avatar,
     });
     return { playerId, created: true as const };
   },
@@ -119,7 +87,7 @@ export const ensureAccount = mutation({
 
 /**
  * Merge a browser guest's history into the signed-in account once.
- * Idempotent via mergedGuestIds; rejects guests already claimed elsewhere.
+ * Idempotent via mergedGuestIds + guestMerges; rejects guests claimed elsewhere.
  */
 export const mergeGuest = mutation({
   args: { guestId: v.string() },
@@ -136,16 +104,7 @@ export const mergeGuest = mutation({
 
     let account = await playerByAuth(ctx);
     if (!account) {
-      // Ensure account exists first.
-      const seed = identityDisplaySeed(identity);
-      const { displayName, nameLower } = await allocateUniqueName(ctx, seed);
-      const playerId = await ctx.db.insert("players", {
-        displayName,
-        nameLower,
-        isGuest: false,
-        workosUserId: identity.subject,
-        ...emptyStats(),
-      });
+      const playerId = await insertAuthPlayer(ctx, identity);
       account = (await ctx.db.get(playerId))!;
     }
 
@@ -167,6 +126,7 @@ export const mergeGuest = mutation({
     const guest = await playerByGuest(ctx, guestId);
     if (!guest) {
       // Nothing to merge — still record so retries are no-ops.
+      await recordGuestMergeClaim(ctx, guestId, account._id);
       await ctx.db.patch(account._id, {
         mergedGuestIds: [...merged, guestId],
         updatedAt: Date.now(),
@@ -175,6 +135,7 @@ export const mergeGuest = mutation({
     }
 
     if (guest._id === account._id) {
+      await recordGuestMergeClaim(ctx, guestId, account._id);
       await ctx.db.patch(account._id, {
         mergedGuestIds: [...merged, guestId],
         updatedAt: Date.now(),
@@ -189,6 +150,7 @@ export const mergeGuest = mutation({
     await reassignGuestHistory(ctx, guest, account);
 
     const refreshed = (await ctx.db.get(account._id))!;
+    await recordGuestMergeClaim(ctx, guestId, account._id);
     await ctx.db.patch(account._id, {
       mergedGuestIds: [...(refreshed.mergedGuestIds ?? []), guestId],
       updatedAt: Date.now(),
@@ -201,26 +163,44 @@ export const mergeGuest = mutation({
   },
 });
 
+async function recordGuestMergeClaim(
+  ctx: MutationCtx,
+  guestId: string,
+  accountId: Id<"players">,
+) {
+  const existing = await ctx.db
+    .query("guestMerges")
+    .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
+    .unique();
+  if (existing) {
+    if (existing.accountId !== accountId) {
+      throw new ConvexError("That guest was already merged into another account.");
+    }
+    return;
+  }
+  await ctx.db.insert("guestMerges", {
+    guestId,
+    accountId,
+    mergedAt: Date.now(),
+  });
+}
+
 async function guestClaimedByOther(
   ctx: MutationCtx,
   guestId: string,
   excludePlayerId: Id<"players">,
 ): Promise<boolean> {
-  // Scan accounts that might hold this guest in mergedGuestIds.
-  // Bounded by recent players is insufficient; use guest player pointer first.
-  const guest = await playerByGuest(ctx, guestId);
-  if (guest?.workosUserId && guest._id !== excludePlayerId) {
+  const claim = await ctx.db
+    .query("guestMerges")
+    .withIndex("by_guestId", (q) => q.eq("guestId", guestId))
+    .unique();
+  if (claim && claim.accountId !== excludePlayerId) {
     return true;
   }
 
-  // Check if any other player lists this guestId in mergedGuestIds.
-  // Full table scan is avoided by also indexing via a synthetic check:
-  // we store merged guests without keeping the guest row, so we scan players
-  // that have the id in their array (small hackathon scale).
-  const sample = await ctx.db.query("players").take(500);
-  for (const p of sample) {
-    if (p._id === excludePlayerId) continue;
-    if ((p.mergedGuestIds ?? []).includes(guestId)) return true;
+  const guest = await playerByGuest(ctx, guestId);
+  if (guest?.workosUserId && guest._id !== excludePlayerId) {
+    return true;
   }
   return false;
 }
@@ -233,7 +213,7 @@ async function reassignGuestHistory(
   const guestId = guest._id;
   const accountId = account._id;
 
-  // Spells
+  // Spells (already indexed)
   const spells = await ctx.db
     .query("spells")
     .withIndex("by_playerId", (q) => q.eq("playerId", guestId))
@@ -246,7 +226,7 @@ async function reassignGuestHistory(
     });
   }
 
-  // Match history
+  // Match history (already indexed)
   const history = await ctx.db
     .query("matchHistory")
     .withIndex("by_playerId_and_endedAt", (q) => q.eq("playerId", guestId))
@@ -255,33 +235,69 @@ async function reassignGuestHistory(
     await ctx.db.patch(h._id, { playerId: accountId });
   }
 
-  // Rooms (host / challenger / closedBy)
-  const rooms = await ctx.db.query("rooms").take(500);
-  for (const room of rooms) {
-    const patch: Partial<Doc<"rooms">> = {};
-    if (room.hostPlayerId === guestId) patch.hostPlayerId = accountId;
-    if (room.challengerPlayerId === guestId) {
-      patch.challengerPlayerId = accountId;
-    }
-    if (room.closedByPlayerId === guestId) {
-      patch.closedByPlayerId = accountId;
-    }
-    if (Object.keys(patch).length > 0) {
-      await ctx.db.patch(room._id, patch);
+  // Rooms via player-role indexes (not table-order take(500)).
+  const roomIds = new Set<string>();
+  const roomBatches = await Promise.all([
+    ctx.db
+      .query("rooms")
+      .withIndex("by_hostPlayerId", (q) => q.eq("hostPlayerId", guestId))
+      .collect(),
+    ctx.db
+      .query("rooms")
+      .withIndex("by_challengerPlayerId", (q) =>
+        q.eq("challengerPlayerId", guestId),
+      )
+      .collect(),
+    ctx.db
+      .query("rooms")
+      .withIndex("by_closedByPlayerId", (q) =>
+        q.eq("closedByPlayerId", guestId),
+      )
+      .collect(),
+  ]);
+  for (const rows of roomBatches) {
+    for (const room of rows) {
+      if (roomIds.has(room._id)) continue;
+      roomIds.add(room._id);
+      const patch: Partial<Doc<"rooms">> = {};
+      if (room.hostPlayerId === guestId) patch.hostPlayerId = accountId;
+      if (room.challengerPlayerId === guestId) {
+        patch.challengerPlayerId = accountId;
+      }
+      if (room.closedByPlayerId === guestId) {
+        patch.closedByPlayerId = accountId;
+      }
+      if (Object.keys(patch).length > 0) {
+        await ctx.db.patch(room._id, patch);
+      }
     }
   }
 
-  // Duels
-  const duels = await ctx.db.query("duels").take(500);
-  for (const duel of duels) {
-    const patch: Partial<Doc<"duels">> = {};
-    if (duel.player1Id === guestId) patch.player1Id = accountId;
-    if (duel.player2Id === guestId) patch.player2Id = accountId;
-    if (duel.turnPlayerId === guestId) patch.turnPlayerId = accountId;
-    if (duel.winnerId === guestId) patch.winnerId = accountId;
-    if (duel.firstPlayerId === guestId) patch.firstPlayerId = accountId;
-    if (Object.keys(patch).length > 0) {
-      await ctx.db.patch(duel._id, patch);
+  // Duels via player1 / player2 indexes (covers turn/winner/first on those rows).
+  const duelIds = new Set<string>();
+  const duelBatches = await Promise.all([
+    ctx.db
+      .query("duels")
+      .withIndex("by_player1Id", (q) => q.eq("player1Id", guestId))
+      .collect(),
+    ctx.db
+      .query("duels")
+      .withIndex("by_player2Id", (q) => q.eq("player2Id", guestId))
+      .collect(),
+  ]);
+  for (const rows of duelBatches) {
+    for (const duel of rows) {
+      if (duelIds.has(duel._id)) continue;
+      duelIds.add(duel._id);
+      const patch: Partial<Doc<"duels">> = {};
+      if (duel.player1Id === guestId) patch.player1Id = accountId;
+      if (duel.player2Id === guestId) patch.player2Id = accountId;
+      if (duel.turnPlayerId === guestId) patch.turnPlayerId = accountId;
+      if (duel.winnerId === guestId) patch.winnerId = accountId;
+      if (duel.firstPlayerId === guestId) patch.firstPlayerId = accountId;
+      if (Object.keys(patch).length > 0) {
+        await ctx.db.patch(duel._id, patch);
+      }
     }
   }
 
@@ -297,19 +313,18 @@ async function reassignGuestHistory(
   let bestSpellTier = account.bestSpellTier;
   let bestSpellDamage = account.bestSpellDamage ?? 0;
   if (guest.bestSpellText) {
-    const guestTier = guest.bestSpellTier && isTier(guest.bestSpellTier)
-      ? guest.bestSpellTier
-      : null;
+    const guestTier =
+      guest.bestSpellTier && isTier(guest.bestSpellTier)
+        ? guest.bestSpellTier
+        : null;
     const accountTier =
       account.bestSpellTier && isTier(account.bestSpellTier)
         ? account.bestSpellTier
         : null;
-    const guestRank = guestTier ? TIERS.indexOf(guestTier as Tier) : -1;
-    const accountRank = accountTier ? TIERS.indexOf(accountTier as Tier) : -1;
-    const guestBetter =
-      guestRank > accountRank ||
-      (guestRank === accountRank &&
-        (guest.bestSpellDamage ?? 0) > bestSpellDamage);
+    const guestBetter = isBetterSpell(
+      { tier: guestTier, damage: guest.bestSpellDamage ?? 0 },
+      { tier: accountTier, damage: bestSpellDamage },
+    );
     if (guestBetter || !bestSpellText) {
       bestSpellText = guest.bestSpellText;
       bestSpellTier = guest.bestSpellTier;
@@ -406,7 +421,6 @@ export const getProfile = query({
   },
 });
 
-
 /** Ensure a guest player row exists (profile before first cast/room). */
 export const ensureGuest = mutation({
   args: {
@@ -426,13 +440,5 @@ export const ensureGuest = mutation({
       { explicit: Boolean(args.displayName?.trim()) },
     );
     return { playerId, created: true as const };
-  },
-});
-
-/** Internal: re-apply duel stats (tests assert idempotency). */
-export const applyDuelStats = internalMutation({
-  args: { duelId: v.id("duels") },
-  handler: async (ctx, args) => {
-    return await applyDuelStatsOnce(ctx, args.duelId);
   },
 });

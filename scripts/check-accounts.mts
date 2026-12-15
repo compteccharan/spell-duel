@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { ConvexHttpClient } from "convex/browser";
-import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api.js";
 
 const url = process.env.CONVEX_URL?.trim();
@@ -26,20 +25,9 @@ function subject(): string {
   return `test|${crypto.randomUUID()}`;
 }
 
-function errData(error: unknown): string {
-  if (error instanceof ConvexError && typeof error.data === "string") {
-    return error.data;
-  }
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
 function parseJsonObject(out: string): unknown {
   const start = out.indexOf("{");
   if (start < 0) {
-    const arr = out.indexOf("[");
-    if (arr < 0) return null;
-    // fall through for objects only
     return null;
   }
   let depth = 0;
@@ -87,6 +75,10 @@ function convexRun(
   const parsed = parseJsonObject(out);
   if (parsed != null) return parsed;
   if (!out) return null;
+  // Bare numbers / booleans from internal queries.
+  if (/^-?\d+(\.\d+)?$/.test(out)) return Number(out);
+  if (out === "true") return true;
+  if (out === "false") return false;
   return out;
 }
 
@@ -110,7 +102,36 @@ function convexRunExpectFail(
   );
 }
 
-// --- ensureAccount creates player from identity; sanitizes / uniquifies name ---
+async function openDuel(label: string) {
+  const runTag = crypto.randomUUID().slice(0, 8);
+  const hostId = guest(`${label}-host`);
+  const foeId = guest(`${label}-foe`);
+  const created = await client.mutation(api.rooms.createRoom, {
+    guestId: hostId,
+    displayName: `H-${label}-${runTag}`,
+  });
+  await client.mutation(api.rooms.joinRoom, {
+    code: created.code,
+    guestId: foeId,
+    displayName: `F-${label}-${runTag}`,
+    explicit: true,
+  });
+  const snap = await client.query(api.rooms.getRoom, {
+    code: created.code,
+    guestId: hostId,
+  });
+  assert.ok(snap?.duel?.duelId, `${label}: duel started`);
+  return {
+    runTag,
+    hostId,
+    foeId,
+    code: created.code,
+    duelId: snap!.duel!.duelId,
+    snap,
+  };
+}
+
+// --- ensureAccount creates player from identity; does not rename existing ---
 {
   const runTag = crypto.randomUUID().slice(0, 8);
   const baseName = `Ember ${runTag}`;
@@ -128,7 +149,19 @@ function convexRunExpectFail(
   assert.equal(row.displayName, baseName);
   assert.equal(row.nameLower, baseName.toLowerCase());
 
-  // Second call with the same name must not re-suffix the owner's name.
+  // Explicit lobby rename via createRoom (ensureActorPlayer explicit).
+  const lobbyName = `Lobby ${runTag}`;
+  convexRun(
+    "rooms:createRoom",
+    { displayName: lobbyName, guestId: guest("ignored") },
+    id,
+  );
+  const renamed = convexRun("testHelpers:getPlayerByWorkos", {
+    workosUserId: sub,
+  }) as { displayName: string };
+  assert.equal(renamed.displayName, lobbyName);
+
+  // ensureAccount again with WorkOS seed must NOT revert the lobby name.
   const again = convexRun(
     "players:ensureAccount",
     { displayName: baseName },
@@ -140,58 +173,91 @@ function convexRunExpectFail(
   }) as { displayName: string };
   assert.equal(
     rowAgain.displayName,
-    baseName,
-    "re-saving own name must keep bare name",
+    lobbyName,
+    "ensureAccount must not overwrite an existing displayName",
   );
 
-  // Collision: another subject wants same name → " #NN" suffix.
+  // Collision: another subject wants same lobby name → " #NN" suffix on create.
   const sub2 = subject();
-  const id2 = { subject: sub2, name: baseName };
+  const id2 = { subject: sub2, name: lobbyName };
   convexRun("players:ensureAccount", {}, id2);
   const row2 = convexRun("testHelpers:getPlayerByWorkos", {
     workosUserId: sub2,
   }) as { displayName: string; nameLower: string };
-  assert.notEqual(row2.displayName, baseName);
+  assert.notEqual(row2.displayName, lobbyName);
   assert.ok(
-    row2.displayName.startsWith(`${baseName} #`),
+    row2.displayName.startsWith(`${lobbyName} #`),
     `unique suffix: ${row2.displayName}`,
   );
   assert.match(row2.displayName, / #\d{2}$/);
-
-  // First player re-saving again still keeps the bare name (exclude self).
-  convexRun("players:ensureAccount", { displayName: baseName }, id);
-  const rowStill = convexRun("testHelpers:getPlayerByWorkos", {
-    workosUserId: sub,
-  }) as { displayName: string };
-  assert.equal(rowStill.displayName, baseName);
 }
 
-// --- guest merge idempotent; cannot merge into two accounts ---
+// --- guest merge moves wins/damage/spells/history; claim is indexed ---
 {
-  const runTag = crypto.randomUUID().slice(0, 8);
-  const guestId = guest("merge");
-  await client.mutation(api.rooms.createRoom, {
-    guestId,
-    displayName: `MergeMe-${runTag}`,
+  const { runTag, hostId, foeId, code, duelId } = await openDuel("merge");
+  const guestRow = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: hostId,
+  }) as { playerId: string };
+
+  // Seed an extra spell on the guest, then finish via real KO path.
+  convexRun("testHelpers:seedAppliedSpell", {
+    playerId: guestRow.playerId,
+    text: `merge spark ${runTag}`,
+    damage: 12,
+    tier: "rare",
   });
-  const before = convexRun("testHelpers:getPlayerByGuest", { guestId }) as {
+  const spellsBefore = convexRun("testHelpers:countSpellsByPlayer", {
+    playerId: guestRow.playerId,
+  }) as number;
+  assert.ok(spellsBefore >= 1);
+
+  convexRun("testHelpers:setDuelHp", { duelId, player2Hp: 1 });
+  const stuck = convexRun("testHelpers:createStuckPendingCast", {
+    duelId,
+    text: `ko merge ${runTag}`,
+  }) as { ok: boolean; spellId: string };
+  assert.equal(stuck.ok, true);
+  const judged = convexRun("judgement:applyJudgement", {
+    spellId: stuck.spellId,
+    tier: "mythic",
+    multiplier: 1,
+    narration: "{caster} finished {opponent}",
+    fromCache: false,
+    cacheResult: false,
+  }) as { ok: boolean };
+  assert.equal(judged.ok, true);
+
+  const guestAfterKo = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: hostId,
+  }) as {
+    wins: number;
+    matchesPlayed: number;
+    totalDamage: number;
     playerId: string;
-    displayName: string;
   };
-  assert.ok(before);
-  assert.equal(before.displayName, `MergeMe-${runTag}`);
+  assert.equal(guestAfterKo.wins, 1);
+  assert.equal(guestAfterKo.matchesPlayed, 1);
+  assert.ok(guestAfterKo.totalDamage > 0);
+  const historyBefore = convexRun("testHelpers:countMatchHistoryByPlayer", {
+    playerId: guestAfterKo.playerId,
+  }) as number;
+  assert.ok(historyBefore >= 1);
 
   const sub = subject();
   const id = { subject: sub, name: `AccountOne-${runTag}` };
   convexRun("players:ensureAccount", {}, id);
-  const m1 = convexRun("players:mergeGuest", { guestId }, id) as {
+  const accountBefore = convexRun("testHelpers:getPlayerByWorkos", {
+    workosUserId: sub,
+  }) as { playerId: string; wins: number; totalDamage: number };
+
+  const m1 = convexRun("players:mergeGuest", { guestId: hostId }, id) as {
     ok: boolean;
     merged: boolean;
   };
   assert.equal(m1.ok, true);
   assert.equal(m1.merged, true);
 
-  const m2 = convexRun("players:mergeGuest", { guestId }, id) as {
+  const m2 = convexRun("players:mergeGuest", { guestId: hostId }, id) as {
     ok: boolean;
     merged: boolean;
     reason?: string;
@@ -201,20 +267,55 @@ function convexRunExpectFail(
 
   const account = convexRun("testHelpers:getPlayerByWorkos", {
     workosUserId: sub,
-  }) as { mergedGuestIds: string[]; displayName: string };
-  assert.ok(account.mergedGuestIds.includes(guestId));
+  }) as {
+    playerId: string;
+    mergedGuestIds: string[];
+    wins: number;
+    matchesPlayed: number;
+    totalDamage: number;
+  };
+  assert.ok(account.mergedGuestIds.includes(hostId));
+  assert.equal(account.wins, (accountBefore.wins ?? 0) + guestAfterKo.wins);
+  assert.equal(account.matchesPlayed, guestAfterKo.matchesPlayed);
+  assert.ok(
+    account.totalDamage >= guestAfterKo.totalDamage,
+    "merged account should carry guest damage",
+  );
+
+  const spellsOnAccount = convexRun("testHelpers:countSpellsByPlayer", {
+    playerId: account.playerId,
+  }) as number;
+  assert.ok(
+    spellsOnAccount >= spellsBefore,
+    "guest spells should move to account",
+  );
+  const historyOnAccount = convexRun("testHelpers:countMatchHistoryByPlayer", {
+    playerId: account.playerId,
+  }) as number;
+  assert.ok(
+    historyOnAccount >= historyBefore,
+    "match history should move to account",
+  );
 
   // Guest row removed after merge.
-  const gone = convexRun("testHelpers:getPlayerByGuest", { guestId });
+  const gone = convexRun("testHelpers:getPlayerByGuest", { guestId: hostId });
   assert.equal(gone, null);
 
-  // Second account cannot claim the same guest.
+  // Room host ownership moved to account (indexed reassignment).
+  const authSnap = convexRun(
+    "rooms:getRoom",
+    { code, guestId: foeId },
+    id,
+  ) as { host: { playerId: string }; yourPlayerId: string | null };
+  assert.equal(authSnap.host.playerId, account.playerId);
+
+  // Second account cannot claim the same guest (guestMerges index).
   const subB = subject();
   const idB = { subject: subB, name: `AccountTwo-${runTag}` };
   convexRun("players:ensureAccount", {}, idB);
   convexRunExpectFail(
     "players:mergeGuest",
-    { guestId },
+    { guestId: hostId },
     idB,
     "already merged",
   );
@@ -259,47 +360,37 @@ function convexRunExpectFail(
   assert.equal(authSnap.yourPlayerId, authSnap.host.playerId);
 }
 
-// --- stats apply once per duel (second apply is a no-op) ---
+// --- KO via applyJudgementCore: stats once even if finish path re-run ---
 {
-  const runTag = crypto.randomUUID().slice(0, 8);
-  const hostId = guest("stat-host");
-  const foeId = guest("stat-foe");
-  const created = await client.mutation(api.rooms.createRoom, {
-    guestId: hostId,
-    displayName: `StatHost-${runTag}`,
-  });
-  await client.mutation(api.rooms.joinRoom, {
-    code: created.code,
-    guestId: foeId,
-    displayName: `StatFoe-${runTag}`,
-    explicit: true,
-  });
-  const snap = await client.query(api.rooms.getRoom, {
-    code: created.code,
-    guestId: hostId,
-  });
-  assert.ok(snap?.duel?.duelId);
-  const duelId = snap!.duel!.duelId;
-
+  const { hostId, duelId } = await openDuel("ko");
   const hostBefore = convexRun("testHelpers:getPlayerByGuest", {
     guestId: hostId,
   }) as { wins: number; matchesPlayed: number };
 
-  const finish = convexRun("testHelpers:forceFinishDuelKo", {
+  convexRun("testHelpers:setDuelHp", { duelId, player2Hp: 1 });
+  const stuck = convexRun("testHelpers:createStuckPendingCast", {
     duelId,
-    winnerIsPlayer1: true,
-  }) as { applied: boolean; secondApplied: boolean };
-  assert.equal(finish.applied, true);
-  assert.equal(finish.secondApplied, false);
+    text: "ko path spark",
+  }) as { ok: boolean; spellId: string };
+  assert.equal(stuck.ok, true);
+
+  const judged = convexRun("judgement:applyJudgement", {
+    spellId: stuck.spellId,
+    tier: "mythic",
+    multiplier: 1,
+    narration: "{caster} KO {opponent}",
+    fromCache: false,
+    cacheResult: false,
+  }) as { ok: boolean };
+  assert.equal(judged.ok, true);
 
   const hostAfter = convexRun("testHelpers:getPlayerByGuest", {
     guestId: hostId,
-  }) as { wins: number; matchesPlayed: number; losses: number };
+  }) as { wins: number; matchesPlayed: number };
   assert.equal(hostAfter.wins, (hostBefore.wins ?? 0) + 1);
   assert.equal(hostAfter.matchesPlayed, (hostBefore.matchesPlayed ?? 0) + 1);
 
-  // Explicit second apply via players:applyDuelStats
-  const again = convexRun("players:applyDuelStats", { duelId }) as {
+  const again = convexRun("testHelpers:applyDuelStats", { duelId }) as {
     applied: boolean;
   };
   assert.equal(again.applied, false);
@@ -316,6 +407,84 @@ function convexRunExpectFail(
   assert.ok(profile);
   assert.equal(profile!.wins, hostAfter.wins);
   assert.ok(profile!.matches.length >= 1);
+}
+
+// --- forfeit via leaveRoom: stats once ---
+{
+  const { hostId, foeId, code, duelId } = await openDuel("forfeit");
+  const foeBefore = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: foeId,
+  }) as { wins: number; matchesPlayed: number };
+
+  await client.mutation(api.rooms.leaveRoom, {
+    roomCode: code,
+    guestId: hostId,
+  });
+
+  const foeAfter = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: foeId,
+  }) as { wins: number; matchesPlayed: number };
+  assert.equal(foeAfter.wins, (foeBefore.wins ?? 0) + 1);
+  assert.equal(foeAfter.matchesPlayed, (foeBefore.matchesPlayed ?? 0) + 1);
+
+  // Second leave / stats apply must not double-count.
+  await client.mutation(api.rooms.leaveRoom, {
+    roomCode: code,
+    guestId: hostId,
+  });
+  const again = convexRun("testHelpers:applyDuelStats", { duelId }) as {
+    applied: boolean;
+  };
+  assert.equal(again.applied, false);
+  const foeFinal = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: foeId,
+  }) as { wins: number; matchesPlayed: number };
+  assert.equal(foeFinal.wins, foeAfter.wins);
+  assert.equal(foeFinal.matchesPlayed, foeAfter.matchesPlayed);
+}
+
+// --- abandon via fizzleTurn: stats once (draw) ---
+{
+  const { hostId, foeId, duelId, snap } = await openDuel("abandon");
+  const hostBefore = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: hostId,
+  }) as { wins: number; losses: number; matchesPlayed: number };
+  const foeBefore = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: foeId,
+  }) as { wins: number; losses: number; matchesPlayed: number };
+
+  let counter = snap.duel!.turnCounter ?? 0;
+  let abandoned = false;
+  for (let i = 0; i < 6; i++) {
+    const result = convexRun("judgement:fizzleTurn", {
+      duelId,
+      turnCounter: counter,
+    }) as { ok?: boolean; abandoned?: boolean };
+    assert.equal(result.ok, true, `fizzle ${i + 1}`);
+    if (result.abandoned) {
+      abandoned = true;
+      break;
+    }
+    counter += 1;
+  }
+  assert.ok(abandoned, "6 fizzles abandon");
+
+  const hostAfter = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: hostId,
+  }) as { wins: number; losses: number; matchesPlayed: number };
+  const foeAfter = convexRun("testHelpers:getPlayerByGuest", {
+    guestId: foeId,
+  }) as { wins: number; losses: number; matchesPlayed: number };
+  // Abandoned → draw: no win/loss bump, but matchesPlayed +1 each.
+  assert.equal(hostAfter.wins, hostBefore.wins ?? 0);
+  assert.equal(hostAfter.losses, hostBefore.losses ?? 0);
+  assert.equal(hostAfter.matchesPlayed, (hostBefore.matchesPlayed ?? 0) + 1);
+  assert.equal(foeAfter.matchesPlayed, (foeBefore.matchesPlayed ?? 0) + 1);
+
+  const again = convexRun("testHelpers:applyDuelStats", { duelId }) as {
+    applied: boolean;
+  };
+  assert.equal(again.applied, false);
 }
 
 // --- display name too short rejected to Wizard on ensure path ---
@@ -335,4 +504,3 @@ function convexRunExpectFail(
 }
 
 console.log("check-accounts: ok");
-void errData;

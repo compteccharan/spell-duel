@@ -275,7 +275,6 @@ async function openDuel() {
   const snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
   assert.ok(snap?.duel?.status === "active", "cache-leak duel active");
   const duelId = snap!.duel!.duelId;
-  const hostName = snap!.host!.displayName;
   const attacker = snap!.challenger!.displayName;
 
   const stuck = convexRun("testHelpers:createStuckPendingCast", {
@@ -320,7 +319,6 @@ async function openDuel() {
       cached!.narrationTemplate?.includes("{caster}"),
     `cache template should map caster: ${cached!.narrationTemplate}`,
   );
-  void hostName;
 
   // Practice cast of the same spell must not surface AttackerName.
   const practice = await client.mutation(api.spells.castSpell, {

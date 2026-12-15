@@ -1,5 +1,5 @@
 /**
- * Internal test-only helpers for timer / failure-path checks.
+ * Internal test-only helpers for timer / failure-path / account checks.
  * Never expose as public mutations.
  */
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -163,45 +163,59 @@ export const getPlayerByGuest = internalQuery({
   },
 });
 
-/** Force-finish a duel as KO for player1 and apply stats (idempotent tests). */
-export const forceFinishDuelKo = internalMutation({
+/** Set duel HP so tests can KO through applyJudgement with one hit. */
+export const setDuelHp = internalMutation({
   args: {
     duelId: v.id("duels"),
-    winnerIsPlayer1: v.optional(v.boolean()),
+    player1Hp: v.optional(v.number()),
+    player2Hp: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const duel = await ctx.db.get(args.duelId);
     if (!duel) return { ok: false as const, reason: "missing" };
-    if (duel.status === "finished" && duel.statsAppliedAt != null) {
-      const again = await applyDuelStatsOnce(ctx, args.duelId);
-      return {
-        ok: true as const,
-        alreadyFinished: true as const,
-        applied: again.applied,
-      };
-    }
-    const winnerId =
-      args.winnerIsPlayer1 === false ? duel.player2Id : duel.player1Id;
-    await ctx.db.patch(args.duelId, {
-      status: "finished",
-      winnerId,
-      endReason: "ko",
-      endedAt: Date.now(),
-      pendingCastId: undefined,
-      turnDeadline: undefined,
-    });
-    const first = await applyDuelStatsOnce(ctx, args.duelId);
-    const second = await applyDuelStatsOnce(ctx, args.duelId);
-    return {
-      ok: true as const,
-      applied: first.applied,
-      secondApplied: second.applied,
-      winnerId,
-    };
+    const patch: { player1Hp?: number; player2Hp?: number } = {};
+    if (args.player1Hp != null) patch.player1Hp = args.player1Hp;
+    if (args.player2Hp != null) patch.player2Hp = args.player2Hp;
+    await ctx.db.patch(args.duelId, patch);
+    return { ok: true as const };
   },
 });
 
-/** Seed a judged spell onto a player for best-spell / damage checks. */
+/** Re-run stats apply (tests assert idempotency). Kept test-only. */
+export const applyDuelStats = internalMutation({
+  args: { duelId: v.id("duels") },
+  handler: async (ctx, args) => {
+    return await applyDuelStatsOnce(ctx, args.duelId);
+  },
+});
+
+/** Count spells owned by a player (merge ownership checks). */
+export const countSpellsByPlayer = internalQuery({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("spells")
+      .withIndex("by_playerId", (q) => q.eq("playerId", args.playerId))
+      .collect();
+    return rows.length;
+  },
+});
+
+/** Count matchHistory rows for a player. */
+export const countMatchHistoryByPlayer = internalQuery({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("matchHistory")
+      .withIndex("by_playerId_and_endedAt", (q) =>
+        q.eq("playerId", args.playerId),
+      )
+      .collect();
+    return rows.length;
+  },
+});
+
+/** Seed a judged spell onto a player for best-spell / damage / merge checks. */
 export const seedAppliedSpell = internalMutation({
   args: {
     playerId: v.id("players"),

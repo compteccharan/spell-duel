@@ -1,6 +1,7 @@
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { ConvexError } from "convex/values";
+import type { SpellElementId } from "./elements";
 import {
   nameKey,
   randomAvatarElement,
@@ -10,6 +11,25 @@ import {
 } from "./names";
 
 type DbCtx = QueryCtx | MutationCtx;
+
+/** Shared defaults for a brand-new players row (guest or account). */
+export function newPlayerDefaults() {
+  const now = Date.now();
+  return {
+    avatar: randomAvatarElement(),
+    createdAt: now,
+    updatedAt: now,
+    mergedGuestIds: [] as string[],
+    wins: 0,
+    losses: 0,
+    matchesPlayed: 0,
+    totalDamage: 0,
+    practiceCasts: 0,
+    currentWinStreak: 0,
+    bestWinStreak: 0,
+    elementCounts: {} as Record<string, number>,
+  };
+}
 
 /** Look up the signed-in player by WorkOS subject, if any. */
 export async function playerByAuth(
@@ -58,17 +78,6 @@ export async function requireActor(
     throw new ConvexError("Sign in or provide a guest id.");
   }
   return actor;
-}
-
-/** Rate-limit bucket: WorkOS subject when signed in, else guestId. */
-export async function rateLimitKeyForActor(
-  ctx: DbCtx,
-  guestId: string | undefined,
-): Promise<string | null> {
-  const identity = await ctx.auth.getUserIdentity();
-  if (identity?.subject) return identity.subject;
-  const trimmed = guestId?.trim();
-  return trimmed || null;
 }
 
 export function rateLimitKeyForPlayer(player: Doc<"players">): string {
@@ -133,6 +142,50 @@ export async function allocateUniqueName(
   return { displayName: fallback, nameLower: nameKey(fallback) };
 }
 
+export function identityDisplaySeed(identity: {
+  name?: string | null;
+  givenName?: string | null;
+  familyName?: string | null;
+  nickname?: string | null;
+  email?: string | null;
+}): string {
+  return (
+    sanitizeDisplayName(identity.name ?? "") ??
+    sanitizeDisplayName(
+      [identity.givenName, identity.familyName].filter(Boolean).join(" "),
+    ) ??
+    sanitizeDisplayName(identity.nickname ?? "") ??
+    sanitizeDisplayName((identity.email ?? "").split("@")[0] ?? "") ??
+    "Wizard"
+  );
+}
+
+/** Insert a signed-in players row from auth identity (seed name only). */
+export async function insertAuthPlayer(
+  ctx: MutationCtx,
+  identity: {
+    subject: string;
+    name?: string | null;
+    givenName?: string | null;
+    familyName?: string | null;
+    nickname?: string | null;
+    email?: string | null;
+  },
+  opts?: { displayNameSeed?: string; avatar?: SpellElementId },
+): Promise<Id<"players">> {
+  const seed = opts?.displayNameSeed ?? identityDisplaySeed(identity);
+  const { displayName, nameLower } = await allocateUniqueName(ctx, seed);
+  const defaults = newPlayerDefaults();
+  if (opts?.avatar) defaults.avatar = opts.avatar;
+  return await ctx.db.insert("players", {
+    displayName,
+    nameLower,
+    isGuest: false,
+    workosUserId: identity.subject,
+    ...defaults,
+  });
+}
+
 /** Create or refresh a guest player row. */
 export async function ensureGuestPlayer(
   ctx: MutationCtx,
@@ -146,21 +199,14 @@ export async function ensureGuestPlayer(
   }
 
   const explicit = opts?.explicit === true;
-  const sanitized =
-    sanitizeDisplayName(displayName) ??
-    (explicit ? null : null);
+  const sanitized = sanitizeDisplayName(displayName);
   const name =
-    sanitized ??
-    (explicit ? "Wizard" : randomGuestWizardName());
+    sanitized ?? (explicit ? "Wizard" : randomGuestWizardName());
 
   const existing = await playerByGuest(ctx, trimmedGuest);
   const now = Date.now();
 
   if (existing) {
-    // Do not rename an account that absorbed this guest.
-    if (!existing.isGuest && existing.workosUserId) {
-      return existing._id;
-    }
     if (explicit) {
       const { displayName: unique, nameLower } = await allocateUniqueName(
         ctx,
@@ -190,18 +236,7 @@ export async function ensureGuestPlayer(
     nameLower,
     isGuest: true,
     guestId: trimmedGuest,
-    avatar: randomAvatarElement(),
-    createdAt: now,
-    updatedAt: now,
-    mergedGuestIds: [],
-    wins: 0,
-    losses: 0,
-    matchesPlayed: 0,
-    totalDamage: 0,
-    practiceCasts: 0,
-    currentWinStreak: 0,
-    bestWinStreak: 0,
-    elementCounts: {},
+    ...newPlayerDefaults(),
   });
 }
 
@@ -234,59 +269,11 @@ export async function ensureActorPlayer(
       return existing._id;
     }
     // Signed in but ensureAccount not yet called — create from identity.
-    const fromIdentity =
-      sanitizeDisplayName(identity.name ?? "") ??
-      sanitizeDisplayName(
-        [identity.givenName, identity.familyName].filter(Boolean).join(" "),
-      ) ??
-      sanitizeDisplayName(identity.nickname ?? "") ??
-      sanitizeDisplayName((identity.email ?? "").split("@")[0] ?? "") ??
-      "Wizard";
-    const { displayName: unique, nameLower } = await allocateUniqueName(
-      ctx,
-      fromIdentity,
-    );
-    const now = Date.now();
-    return await ctx.db.insert("players", {
-      displayName: unique,
-      nameLower,
-      isGuest: false,
-      workosUserId: identity.subject,
-      avatar: randomAvatarElement(),
-      createdAt: now,
-      updatedAt: now,
-      mergedGuestIds: [],
-      wins: 0,
-      losses: 0,
-      matchesPlayed: 0,
-      totalDamage: 0,
-      practiceCasts: 0,
-      currentWinStreak: 0,
-      bestWinStreak: 0,
-      elementCounts: {},
-    });
+    return await insertAuthPlayer(ctx, identity);
   }
 
   if (!guestId?.trim()) {
     throw new ConvexError("Sign in or provide a guest id.");
   }
   return await ensureGuestPlayer(ctx, guestId, displayName, opts);
-}
-
-export function identityDisplaySeed(identity: {
-  name?: string;
-  givenName?: string;
-  familyName?: string;
-  nickname?: string;
-  email?: string;
-}): string {
-  return (
-    sanitizeDisplayName(identity.name ?? "") ??
-    sanitizeDisplayName(
-      [identity.givenName, identity.familyName].filter(Boolean).join(" "),
-    ) ??
-    sanitizeDisplayName(identity.nickname ?? "") ??
-    sanitizeDisplayName((identity.email ?? "").split("@")[0] ?? "") ??
-    "Wizard"
-  );
 }

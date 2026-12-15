@@ -1,6 +1,5 @@
 import { useAuth } from "@workos-inc/authkit-react";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { useEffect } from "react";
+import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { ElementSigil } from "../assets-slots";
 import {
@@ -30,7 +29,7 @@ function displayFromUser(user: {
 
 /**
  * Header auth controls: sign in/out, display name + avatar sigil, profile link.
- * Calls ensureAccount + mergeGuest once Convex auth is ready.
+ * Account bootstrap (ensureAccount + mergeGuest) lives once in App.
  */
 export default function AuthBar({
   onProfile,
@@ -39,36 +38,12 @@ export default function AuthBar({
 }: Props) {
   const { user, signIn, signOut, isLoading: authKitLoading } = useAuth();
   const { isAuthenticated, isLoading: convexAuthLoading } = useConvexAuth();
-  const ensureAccount = useMutation(api.players.ensureAccount);
-  const mergeGuest = useMutation(api.players.mergeGuest);
   const profile = useQuery(
     api.players.getProfile,
     isAuthenticated || getGuestId()
       ? { guestId: isAuthenticated ? undefined : getGuestId() }
       : "skip",
   );
-
-  useEffect(() => {
-    if (!isAuthenticated || convexAuthLoading) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        await ensureAccount({
-          displayName: user ? displayFromUser(user) : undefined,
-        });
-        if (cancelled) return;
-        const guestId = getGuestId();
-        if (guestId) {
-          await mergeGuest({ guestId });
-        }
-      } catch {
-        // Non-fatal: guest play still works; retry on next mount.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated, convexAuthLoading, ensureAccount, mergeGuest, user]);
 
   const name =
     profile?.displayName ??
