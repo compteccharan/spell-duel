@@ -1,0 +1,8 @@
+Read AGENTS.md first and use the entire-graph and buildbreak skills if present. Fix these Entire Trail #14 review findings on the session 2 duel:
+1. src/DuelScreen.tsx sends a hardcoded player "you", so echo penalties leak across every visitor and every match. Create a stable browser guest id (crypto.randomUUID stored in localStorage under "spellDuel.guestId", in a small helper like src/lib/guest.ts) plus a per-match id that is regenerated on Rematch. Send player as "<guestId>:<matchId>" so the by_player history is per player per match.
+2. convex/lib/scoring.ts: build the echo key from the same tokenize() the scorer uses (so "fire!" and "fire" count as the same spell), and keep baseDamage pure. Update the docstring examples if numbers change.
+3. src/DuelScreen.tsx onCast: add a catch that shows a short visible error message in the duel UI (e.g. "The spell fizzled - try again") and reset it on the next cast; no unhandled rejections.
+4. convex/spells.ts castSpell: reject text longer than 200 characters and player longer than 80 characters (throw ConvexError with a clear message), and trim text before scoring/saving. Real server identity comes later with WorkOS AuthKit; leave a one-line comment saying player is a client-supplied guest key for now.
+5. convex/schema.ts: remove the unused by_createdAt index on spells.
+Then run npx convex codegen and make npm run build pass. Add a short entry to the hackathon.md Log for this fix pass and bump Last updated.
+Rules: don't read or print .env files, don't commit or push, don't guess package names, don't touch .cursor/hooks.json or .entire/. End by listing 3 manual test steps.
