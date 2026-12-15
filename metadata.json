@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9W4AHYVTH31PPZJAXJVVE1E",
+  "strategy": "manual-commit",
+  "branch": "cursor/build-break-setup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".env.example",
+    ".gitignore",
+    ".prettierrc",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LICENSE.txt",
+    "convex/README.md",
+    "convex/_generated/api.d.ts",
+    "convex/_generated/api.js",
+    "convex/_generated/dataModel.d.ts",
+    "convex/_generated/server.d.ts",
+    "convex/_generated/server.js",
+    "convex/myFunctions.ts",
+    "convex/schema.ts",
+    "convex/tsconfig.json",
+    "eslint.config.js",
+    "hackathon.md",
+    "index.html",
+    "package-lock.json",
+    "package.json",
+    "public/convex.svg",
+    "src/App.tsx",
+    "src/index.css",
+    "src/main.tsx",
+    "src/vite-env.d.ts",
+    "tsconfig.app.json",
+    "tsconfig.json",
+    "tsconfig.node.json",
+    "vite.config.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "prompt": "/0/prompt.txt"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+Read AGENTS.md first and use entire-graph whenever you explore the code.
+
+You''re setting up "Spell Duel" for the Convex Build Break hackathon (https://buildbreak.sh). This session is SETUP ONLY. No game logic yet.
+
+The game: a live 1v1 wizard duel. Players type a spell. Plain code gives instant base damage, Convex tracks spell rarity for a bonus or a spam penalty, and a fast Gemini Flash-Lite call returns {multiplier 0.5-2, narration}. There''s an AI opponent made with Mastra, WorkOS login with guest play, Sentry for errors, and Supermemory for an end-of-match roast.
+
+Stack: Convex + React + TypeScript (Vite), WorkOS AuthKit, Sentry (browser), Supermemory SDK, Mastra (@mastra/core inside a "use node" Convex action, NOT @convex-dev/mastra), and Gemini through Google AI.
+
+Plan the steps first and wait for my OK. Then:
+1. Install the Build Break skill: save https://raw.githubusercontent.com/waynesutton/buildbreak/main/skills/buildbreak/SKILL.md plus references/log-format.md and references/partners.md into .cursor/skills/buildbreak/, and follow it.
+2. Create the app in THIS folder with the official Convex React + Vite + TS template. Keep the existing README, AGENTS.md, CLAUDE.md, .entire and .cursor files.
+3. Run npx convex dev so I can log in and link my Convex project. Tell me when to approve in the browser.
+4. Install the partner packages using the names from current official docs. Don''t wire them up yet, except Sentry init in main.tsx, which reads its DSN from an env var.
+5. Create convex/schema.ts with players, rooms, duels and spells tables, plus indexes.
+6. Create .env.example with variable NAMES only, and make sure .gitignore covers .env.local and .env*.
+7. Make the type check and build pass.
+8. Create hackathon.md with the skill''s format and log this session.
+9. Finish with a checklist of the exact commands I run MYSELF to add the secrets (npx convex env set NAME, plus the Vite env file for the Sentry DSN and WorkOS client ID).
+
+Hard rules:
+- NEVER ask me to paste an API key here, and never print or read .env files. This chat is saved publicly by Entire.
+- Don''t commit, push or deploy. I commit myself.
+- Don''t guess package names or APIs. Check the current docs, and if something''s unclear, stop and ask.
+- Explain each file you create in one simple line.
+
+---
+
+dont include devrelay for this
+
+---
+
+Build
+
+---
+
+how is the progress ?
+
+---
+
+Execute the selected diff-tab commit-and-create-pull-request action.
+
+Use the `gh` CLI (e.g. `gh pr create` or `gh pr create --draft`) to create the PR after pushing, or `gh pr edit` to update the existing PR if one already exists for this branch.
+
+If a push or pull request command fails because git or the forge''s CLI can''t authenticate, stop: tell the user which command failed and its error, and ask how they want to continue. Don''t look for credentials yourself (environment variables, git credential helpers and stores, SSH keys, CLI config files); signing in is up to the user. To sign in, point them only to the forge CLI''s own sign-in command or their own credential setup, never to a token in a remote URL or any other file.
