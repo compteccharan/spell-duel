@@ -1,12 +1,13 @@
 /**
  * Instant spell damage — no AI, no network.
  *
- * Examples:
- *   baseDamage("fire")                    → 6   (one element, short)
- *   baseDamage("fire ice bolt")           → 25  (two elements + lightning keyword + combo)
- *   baseDamage("aaaaaaaaaaaaaaaaaaaa")    → 5   (length only, clamped min)
- *   baseDamage("fire fire fire fire")     → 5   (repeat penalty)
- *   baseDamage("arcane shadow lightning fire ice") → 30 (clamped max)
+ * Examples (optional recentSpells = prior casts by the same player):
+ *   baseDamage("fire")                    → { damage: 6, repeated: false }
+ *   baseDamage("fire ice bolt")           → { damage: 25, repeated: false }  // 3 elements + combo
+ *   baseDamage("aaaaaaaaaaaaaaaaaaaa")    → { damage: 5, repeated: false }  // length only → min
+ *   baseDamage("fire fire fire fire")     → { damage: 5, repeated: false }  // word-repeat penalty
+ *   baseDamage("arcane shadow lightning fire ice") → { damage: 30, repeated: false } // max clamp
+ *   baseDamage("fire", ["fire"])          → { damage: 5, repeated: true }   // cross-cast echo
  */
 
 const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
@@ -27,6 +28,8 @@ const COMBO_BONUS = 4;
 const LENGTH_CAP_CHARS = 40;
 const LENGTH_DAMAGE_PER_CHAR = 0.15;
 const REPEAT_PENALTY = 2;
+/** Flat penalty when normalized spell text matches a recent cast. */
+const CROSS_CAST_PENALTY = 10;
 const MIN_DAMAGE = 5;
 const MAX_DAMAGE = 30;
 
@@ -60,10 +63,23 @@ function repeatPenalty(words: string[]): number {
   return extras * REPEAT_PENALTY;
 }
 
-/** Pure, sync damage for a typed spell. Clamped to 5–30. */
-export function baseDamage(spell: string): number {
+/** Lowercase, trim, collapse internal whitespace for cross-cast matching. */
+export function normalizeSpellText(spell: string): string {
+  return spell.toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Pure, sync damage for a typed spell. Clamped to 5–30.
+ * Pass recentSpells (same player) to apply a cross-cast echo penalty.
+ */
+export function baseDamage(
+  spell: string,
+  recentSpells: string[] = [],
+): { damage: number; repeated: boolean } {
   const words = tokenize(spell);
-  if (words.length === 0) return MIN_DAMAGE;
+  if (words.length === 0) {
+    return { damage: MIN_DAMAGE, repeated: false };
+  }
 
   const elements = matchedElements(words);
   const elementDamage = elements.size * DAMAGE_PER_ELEMENT;
@@ -71,8 +87,15 @@ export function baseDamage(spell: string): number {
     elements.size >= 2 ? (elements.size - 1) * COMBO_BONUS : 0;
   const lengthChars = Math.min(spell.trim().length, LENGTH_CAP_CHARS);
   const lengthDamage = lengthChars * LENGTH_DAMAGE_PER_CHAR;
-  const penalty = repeatPenalty(words);
+  const wordPenalty = repeatPenalty(words);
 
-  const raw = elementDamage + combo + lengthDamage - penalty;
-  return Math.max(MIN_DAMAGE, Math.min(MAX_DAMAGE, Math.round(raw)));
+  const normalized = normalizeSpellText(spell);
+  const repeated = recentSpells.some(
+    (prior) => normalizeSpellText(prior) === normalized,
+  );
+  const crossCastPenalty = repeated ? CROSS_CAST_PENALTY : 0;
+
+  const raw = elementDamage + combo + lengthDamage - wordPenalty - crossCastPenalty;
+  const damage = Math.max(MIN_DAMAGE, Math.min(MAX_DAMAGE, Math.round(raw)));
+  return { damage, repeated };
 }

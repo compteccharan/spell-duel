@@ -9,13 +9,20 @@ export const castSpell = mutation({
     player: v.string(),
   },
   handler: async (ctx, args) => {
-    const damage = baseDamage(args.text);
+    const recent = await ctx.db
+      .query("spells")
+      .withIndex("by_player", (q) => q.eq("player", args.player))
+      .order("desc")
+      .take(5);
+    const recentSpells = recent.map((row) => row.text);
+
+    const { damage, repeated } = baseDamage(args.text, recentSpells);
     await ctx.db.insert("spells", {
       text: args.text,
       player: args.player,
       damage,
       createdAt: Date.now(),
     });
-    return { damage };
+    return { damage, repeated };
   },
 });

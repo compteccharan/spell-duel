@@ -246,6 +246,17 @@ body {
   width: min(520px, 100%);
 }
 
+.echo-hint {
+  margin: -1rem 0 0;
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ember-bright);
+  opacity: 0.9;
+  animation: fade-in 0.35s ease;
+}
+
 .spell-input {
   flex: 1;
   min-width: 0;

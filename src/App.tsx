@@ -1,5 +1,3 @@
-"use client";
-
 import DuelScreen from "./DuelScreen";
 
 export default function App() {

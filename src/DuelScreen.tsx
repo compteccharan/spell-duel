@@ -1,5 +1,3 @@
-"use client";
-
 import { useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
@@ -32,6 +30,7 @@ export default function DuelScreen() {
   const [busy, setBusy] = useState(false);
   const [casting, setCasting] = useState(false);
   const [floats, setFloats] = useState<FloatNum[]>([]);
+  const [echoHint, setEchoHint] = useState(false);
 
   function pushFloat(value: number, side: "you" | "dummy") {
     const id = Date.now() + Math.random();
@@ -49,6 +48,7 @@ export default function DuelScreen() {
     setFloats([]);
     setCasting(false);
     setBusy(false);
+    setEchoHint(false);
   }
 
   async function onCast(e?: FormEvent) {
@@ -59,10 +59,12 @@ export default function DuelScreen() {
 
     setBusy(true);
     setCasting(true);
+    setEchoHint(false);
     window.setTimeout(() => setCasting(false), 450);
 
     try {
-      const { damage } = await castSpell({ text, player: "you" });
+      const { damage, repeated } = await castSpell({ text, player: "you" });
+      setEchoHint(repeated);
       const nextDummy = Math.max(0, dummyHp - damage);
       setDummyHp(nextDummy);
       pushFloat(damage, "dummy");
@@ -145,6 +147,11 @@ export default function DuelScreen() {
           Cast
         </button>
       </form>
+      {echoHint ? (
+        <p className="echo-hint" role="status">
+          Echo! weaker
+        </p>
+      ) : null}
     </div>
   );
 }
