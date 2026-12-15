@@ -1,0 +1,35 @@
+Read AGENTS.md first. Final batch of open Entire Trail #20 findings on this branch (session 6 accounts). Check each against current code, fix the ones that apply, in one pass:
+
+[01M9WTPC3C6P]
+Severity:  low
+Confidence: 0.98
+Location: convex/spells.ts:38-42
+
+After a guest has cast once, editing their display name in the lobby and starting Practice again no longer updates the name used in narration or their profile. `src/DuelScreen.tsx:243-247` sends the edited name, but this call omits `explicit`, so `ensureGuestPlayer` ignores it for an existing player and the spell retains the old stored name. Persist explicit lobby name edits before entering Practice rather than treating them as automatic identity restoration.
+[01M9WTPC38VN]
+Severity:  medium
+Confidence: 0.99
+Location: src/App.tsx:212
+
+Clicking Profile from a waiting or active room discards the room screen without calling `leaveRoom`; the URL effect at `src/App.tsx:158-160` also removes its code, and Profile returns only to the lobby at line 197. This strands the occupied room and lets its turn timers continue without a return path unless the player remembers the code. Preserve the room as the profile's return destination, or explicitly leave it before navigating.
+[01M9WTJVSG1P]
+Severity:  low
+Confidence: 0.50
+Location: src/App.tsx:135-142
+
+The new profile-seeding effect calls `saveDisplayName(profile.displayName)`, which overwrites the device's localStorage guest name with the account name. After sign-out, guest play reuses that name. It collides with the account's name, so the guest gets a suffix such as "Name #01", and the guest looks like the account. Keep the account name in React state only and leave the stored guest name alone.
+[01M9WTJVSB61]
+Severity:  low
+Confidence: 0.60
+Location: convex/players.ts:372-394
+
+The room loop closes the merged duel a second time, copying the same patch from line 300. The comment says this covers the case where "indexes raced", but a Convex mutation runs in one transaction. Any active duel with the guest and the account in its two seats has already been found by the `by_player1Id`/`by_player2Id` loop above, so this branch can never run. Remove it, or move the shared duel-closing patch into one helper.
+[01M9WT0VACAM]
+Severity:  low
+Confidence: 0.99
+Location: convex/lib/tiers.ts:185-186
+
+When duelists are named `Ember Whisper #01` and `Ember Whisper #02`, the stem replacement rewrites the opponent's name to `{caster} #02` before the opponent pass can match it. This also affects valid tokenized responses because `convex/judge.ts:104` expands tokens before `convex/judgement.ts:338-342` re-templates the narration, producing the wrong target and potentially caching the corrupted suffix. Replace both full names before attempting stem replacements, and avoid ambiguous shared stems.
+
+Guidance: Medium (Profile click from a room): don't discard an active/waiting room when opening Profile — keep room state (e.g. render Profile as an overlay/route that returns to the same room, or confirm/leave explicitly) so the player isn't silently dropped or forfeited. Low: remove duplicate duel-close patch in mergeGuest room loop (single helper); make narration templating replace both full caster and opponent names before any stem replacement and avoid ambiguous shared stems; don't call saveDisplayName from the profile-seeding effect if it triggers a rename/guest-name overwrite loop (only seed the input state); fix the spells.ts name-edit case (practice cast after editing display name should use the current name).
+Then run npx convex dev --once, npm run build, and all check scripts (check-lib, check-judge, check-timer, check-room-flow, check-accounts, check-room-code), rerun check-room-flow once if it flakes; CONVEX_URL is in the environment; never read .env files. Report per-finding changes. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
