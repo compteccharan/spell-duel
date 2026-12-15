@@ -9,7 +9,9 @@
  */
 
 import type * as health from "../health.js";
+import type * as lib_roomCode from "../lib/roomCode.js";
 import type * as lib_scoring from "../lib/scoring.js";
+import type * as rooms from "../rooms.js";
 import type * as spells from "../spells.js";
 
 import type {
@@ -20,7 +22,9 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   health: typeof health;
+  "lib/roomCode": typeof lib_roomCode;
   "lib/scoring": typeof lib_scoring;
+  rooms: typeof rooms;
   spells: typeof spells;
 }>;
 

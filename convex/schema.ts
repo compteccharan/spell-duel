@@ -21,6 +21,7 @@ export default defineSchema({
       v.literal("ready"),
       v.literal("closed"),
     ),
+    activeDuelId: v.optional(v.id("duels")),
     createdAt: v.number(),
   })
     .index("by_code", ["code"])
@@ -34,6 +35,11 @@ export default defineSchema({
     status: v.union(v.literal("active"), v.literal("finished")),
     player1Hp: v.number(),
     player2Hp: v.number(),
+    // Alternating turns: whose cast is accepted next. Convex mutations are
+    // serializable, so a turn check here is race-free (unlike simultaneous).
+    turnPlayerId: v.id("players"),
+    // Who opened this duel; rematch prefers the previous loser, else flips this.
+    firstPlayerId: v.id("players"),
     winnerId: v.optional(v.id("players")),
     startedAt: v.number(),
     endedAt: v.optional(v.number()),
@@ -46,5 +52,11 @@ export default defineSchema({
     player: v.string(),
     damage: v.number(),
     createdAt: v.number(),
-  }).index("by_player", ["player"]),
+    roomId: v.optional(v.id("rooms")),
+    duelId: v.optional(v.id("duels")),
+    playerId: v.optional(v.id("players")),
+  })
+    .index("by_player", ["player"])
+    .index("by_duelId", ["duelId"])
+    .index("by_duelId_and_playerId", ["duelId", "playerId"]),
 });
