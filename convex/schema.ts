@@ -1,6 +1,21 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
+const tierValidator = v.union(
+  v.literal("common"),
+  v.literal("uncommon"),
+  v.literal("rare"),
+  v.literal("epic"),
+  v.literal("legendary"),
+  v.literal("mythic"),
+);
+
+const spellStatusValidator = v.union(
+  v.literal("pending"),
+  v.literal("applied"),
+  v.literal("fizzled"),
+);
+
 export default defineSchema({
   players: defineTable({
     displayName: v.string(),
@@ -41,6 +56,12 @@ export default defineSchema({
     // the previous loser the first cast. Convex mutations are serializable,
     // so a turn check here is race-free (unlike simultaneous).
     turnPlayerId: v.id("players"),
+    /** Epoch ms when the current turn expires (paused while pendingCastId set). */
+    turnDeadline: v.optional(v.number()),
+    /** Bumped each time the turn changes; fizzle jobs compare against this. */
+    turnCounter: v.optional(v.number()),
+    /** Spell currently awaiting AI judgement; locks casting. */
+    pendingCastId: v.optional(v.id("spells")),
     // Legacy optional: older rows may still carry this; new duels omit it.
     firstPlayerId: v.optional(v.id("players")),
     winnerId: v.optional(v.id("players")),
@@ -60,8 +81,30 @@ export default defineSchema({
     roomId: v.optional(v.id("rooms")),
     duelId: v.optional(v.id("duels")),
     playerId: v.optional(v.id("players")),
+    status: v.optional(spellStatusValidator),
+    tier: v.optional(tierValidator),
+    narration: v.optional(v.string()),
+    multiplier: v.optional(v.number()),
+    elements: v.optional(v.array(v.string())),
+    /** Time from turn start (or previous apply) to this cast, ms. */
+    castTimeMs: v.optional(v.number()),
+    baseDamage: v.optional(v.number()),
+    normalizedKey: v.optional(v.string()),
+    appliedAt: v.optional(v.number()),
+    repeated: v.optional(v.boolean()),
   })
     .index("by_player", ["player"])
     .index("by_duelId", ["duelId"])
     .index("by_duelId_and_playerId", ["duelId", "playerId"]),
+
+  judgements: defineTable({
+    normalizedKey: v.string(),
+    tier: tierValidator,
+    multiplier: v.number(),
+    /** Narration with {{name}} placeholder; filled per caster at apply time. */
+    narrationTemplate: v.string(),
+    timesCast: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_normalizedKey", ["normalizedKey"]),
 });

@@ -45,6 +45,29 @@ async function expectReject(
   }
 }
 
+async function waitApplied(
+  code: string,
+  guestId: string,
+  previousCastAt: number | null,
+  timeoutMs = 20_000,
+) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const snap = await client.query(api.rooms.getRoom, { code, guestId });
+    assert.ok(snap?.duel, "duel present while waiting");
+    if (!snap!.duel!.pendingCastId) {
+      const castAt = snap!.lastCast?.createdAt ?? null;
+      if (castAt != null && castAt !== previousCastAt) {
+        return snap!;
+      }
+      // Fizzle or apply with no lastCast yet — still cleared pending.
+      if (snap!.duel!.status === "finished") return snap!;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.fail("timed out waiting for judgement apply");
+}
+
 const hostId = guest("host");
 const foeId = guest("foe");
 const thirdId = guest("third");
@@ -107,9 +130,10 @@ await expectReject(
 
 let snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
 assert.ok(snap?.duel?.status === "active", "duel starts on join");
-assert.equal(snap!.duel!.player1Hp, 100);
-assert.equal(snap!.duel!.player2Hp, 100);
+assert.equal(snap!.duel!.player1Hp, 180, "start HP is 180");
+assert.equal(snap!.duel!.player2Hp, 180);
 assert.equal(snap!.duel!.turnPlayerId, snap!.host!.playerId);
+assert.ok(snap!.duel!.turnDeadline, "turn deadline armed");
 assert.equal(
   snap!.challenger!.displayName,
   "FoeFlow",
@@ -128,10 +152,61 @@ await expectReject(
   "not your turn",
 );
 
+// Host casts → pending → apply (poll getRoom).
+let previousCastAt: number | null = snap!.lastCast?.createdAt ?? null;
+const pendingResult = await client.mutation(api.rooms.castInRoom, {
+  roomCode: code,
+  guestId: hostId,
+  text: `${strong} opener`,
+});
+assert.equal(pendingResult.pending, true);
+assert.ok(pendingResult.spellId, "spellId returned");
+
+snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
+assert.ok(snap!.duel!.pendingCastId, "pending cast locks duel");
+
+// Wrong-turn / double-cast while pending rejected.
+await expectReject(
+  "cast while pending",
+  () =>
+    client.mutation(api.rooms.castInRoom, {
+      roomCode: code,
+      guestId: hostId,
+      text: "another",
+    }),
+  "judged",
+);
+await expectReject(
+  "opponent during pending",
+  () =>
+    client.mutation(api.rooms.castInRoom, {
+      roomCode: code,
+      guestId: foeId,
+      text: strong,
+    }),
+  "judged",
+);
+
+snap = await waitApplied(code, hostId, previousCastAt);
+assert.equal(snap.duel!.pendingCastId, null);
+assert.ok(snap.lastCast, "last cast after apply");
+assert.ok(snap.lastCast!.tier, "tier recorded");
+assert.ok(snap.lastCast!.narration, "narration recorded");
+assert.ok(snap.lastCast!.damage > 0, "damage applied");
+assert.ok(
+  snap.duel!.player1Hp < 180 || snap.duel!.player2Hp < 180,
+  "HP reduced after apply",
+);
+assert.equal(
+  snap.duel!.turnPlayerId,
+  snap.challenger!.playerId,
+  "turn switches after apply",
+);
+
 // Alternate casts until someone reaches 0 HP; HP never below 0.
 let guard = 0;
 while (snap!.duel!.status === "active") {
-  assert.ok(guard++ < 40, "duel should finish within 40 casts");
+  assert.ok(guard++ < 80, "duel should finish within 80 casts");
   const turnId = snap!.duel!.turnPlayerId;
   const casterGuest =
     turnId === snap!.host!.playerId
@@ -141,16 +216,18 @@ while (snap!.duel!.status === "active") {
         : null;
   assert.ok(casterGuest, "turn player is in the room");
 
+  previousCastAt = snap!.lastCast?.createdAt ?? null;
   await client.mutation(api.rooms.castInRoom, {
     roomCode: code,
     guestId: casterGuest!,
     text: `${strong} ${guard}`,
   });
 
-  snap = await client.query(api.rooms.getRoom, { code, guestId: hostId });
+  snap = await waitApplied(code, hostId, previousCastAt);
   assert.ok(snap?.duel, "duel still present");
   assert.ok(snap!.duel!.player1Hp >= 0, "player1Hp never below 0");
   assert.ok(snap!.duel!.player2Hp >= 0, "player2Hp never below 0");
+  assert.equal(snap!.duel!.pendingCastId, null, "pending cleared");
 }
 
 assert.equal(snap!.duel!.status, "finished");
@@ -204,7 +281,7 @@ assert.equal(snap!.duel!.status, "active");
 // Finish once so rematch has a prior duel, then rematch.
 guard = 0;
 while (snap!.duel!.status === "active") {
-  assert.ok(guard++ < 40, "second duel should finish within 40 casts");
+  assert.ok(guard++ < 80, "second duel should finish within 80 casts");
   const turnId = snap!.duel!.turnPlayerId;
   const casterGuest =
     turnId === snap!.host!.playerId
@@ -213,12 +290,13 @@ while (snap!.duel!.status === "active") {
         ? foe2
         : null;
   assert.ok(casterGuest, "turn player is in the room");
+  previousCastAt = snap!.lastCast?.createdAt ?? null;
   await client.mutation(api.rooms.castInRoom, {
     roomCode: code2,
     guestId: casterGuest!,
     text: `${strong} rematch-${guard}`,
   });
-  snap = await client.query(api.rooms.getRoom, { code: code2, guestId: host2 });
+  snap = await waitApplied(code2, host2, previousCastAt);
 }
 assert.equal(snap!.duel!.endReason, "ko");
 const finishedDuelId2 = snap!.duel!.duelId;
@@ -242,6 +320,7 @@ assert.equal(rematchB.reused, true);
 snap = await client.query(api.rooms.getRoom, { code: code2, guestId: host2 });
 assert.equal(snap!.duel!.status, "active");
 assert.equal(snap!.duel!.duelId, rematchA.duelId);
+assert.equal(snap!.duel!.player1Hp, 180);
 
 // Mid-duel leave forfeits: opponent wins, room closes, endReason forfeit.
 await client.mutation(api.rooms.leaveRoom, {

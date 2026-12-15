@@ -2,22 +2,23 @@
 
 - **Project:** Spell Duel
 - **Event:** Build Break
-- **What it does:** Typed-spell wizard duels — Practice vs Dummy, plus live 1v1 rooms with shareable codes and alternating turns.
+- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, and live 1v1 rooms with shareable codes, alternating turns, and a 20s turn timer.
 - **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
 - **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
-- **Partner stack:** convex, sentry
-- **Convex features:** schema, indexes, query, mutation, realtime queries
+- **Partner stack:** convex, mastra, sentry
+- **Convex features:** schema, indexes, query, mutation, actions, internal functions, scheduled functions, realtime queries
 - **Auth:** none
-- **AI models:** none
+- **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T08:20:00Z
+- **Last updated:** 2026-12-15T08:49:40Z
 
 ## Partner evidence
 
-- **Convex:** schema with players/rooms/duels/spells indexes, health query, castSpell + live room mutations/queries, pure scoring helper (`convex/schema.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/lib/scoring.ts`)
+- **Convex:** schema with players/rooms/duels/spells/judgements, health query, cast + live room mutations/queries, AI judge action + apply/fizzle internals, scheduler for judge and turn timer (`convex/schema.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/lib/scoring.ts`)
+- **Mastra:** Spell Duel Judge Agent with structured JSON output and Gemini model routing (`convex/judge.ts`, `package.json`)
 - **Sentry:** browser tracing, session replay, and React 19 error handlers via Sentry.init (`src/main.tsx`, `package.json`)
 
 ## Log
@@ -39,3 +40,6 @@ Deployed Convex functions to the prod deployment (curious-sardine-228) and hoste
 
 ### 2026-12-15 - session 3 live rooms
 Lobby with Practice, Create Room, and Join by code (5-char codes, `?room=CODE` links). Server `createRoom` / `joinRoom` / `getRoom` / `castInRoom` / `rematch` / `leaveRoom` on guest identity; reactive HP/turn/last cast; input only on your turn; idempotent rematch. Alternating turns (host first; rematch loser-first) — see the header comment in `convex/rooms.ts`. Trail review: preserve custom display names on rejoin, mid-duel leave forfeits, shared UI helpers, and `scripts/check-room-flow.mts`. Follow-up: explicit lobby name updates (incl. back to Wizard), `closedByPlayerId` forfeit UI, drop unused `firstPlayerId`. Trail fix: optional duel `endReason` (`ko` | `forfeit`) so leave-after-KO does not show a forfeit victory. Convex features: schema, indexes, query, mutation, realtime queries (`convex/rooms.ts`, `convex/schema.ts`, `convex/lib/roomCode.ts`, `src/Lobby.tsx`, `src/RoomScreen.tsx`, `src/App.tsx`).
+
+### 2026-12-15 - working tree
+Session 4 — AI spell judge + game feel. Mastra Agent on Gemini Flash-Lite judges each cast to `{tier, multiplier, narration}` with zod validation, injection caps, 6s timeout→local fallback, and a `judgements` cache keyed by normalized spell text. `castInRoom` / Practice `castSpell` insert pending casts, schedule `internal.judge.judgeCast`, then `applyJudgement` applies HP (start 180, max hit 60) with echo + epic+ anti-farm. Server 20s `turnDeadline` with fizzle mutation; UI shows tier badge, narration, timer, stats, CSS tier/element FX, and `src/assets-slots/` for later art/audio. Checks: `scripts/check-judge.mts`, extended `scripts/check-room-flow.mts`. Convex features: actions, internal functions, scheduled functions, schema, mutations, queries (`convex/judge.ts`, `convex/judgement.ts`, `convex/lib/tiers.ts`, `convex/rooms.ts`, `convex/spells.ts`, `convex/schema.ts`, `src/RoomScreen.tsx`, `src/DuelScreen.tsx`, `src/assets-slots/`).

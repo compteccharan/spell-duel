@@ -1,4 +1,5 @@
-const START_HP = 100;
+import { START_HP } from "../lib/game";
+import { WizardSprite } from "../assets-slots";
 
 export { START_HP };
 
@@ -6,16 +7,18 @@ export default function HpBar({
   label,
   hp,
   side,
+  testId,
 }: {
   label: string;
   hp: number;
   side: "you" | "dummy";
+  testId?: string;
 }) {
-  const pct = Math.max(0, Math.min(100, hp));
+  const pct = Math.max(0, Math.min(100, (hp / START_HP) * 100));
   return (
-    <div className={`fighter fighter-${side}`}>
+    <div className={`fighter fighter-${side}`} data-testid={testId}>
       <div className="fighter-label">{label}</div>
-      <div className={`wizard-glyph wizard-${side}`} aria-hidden />
+      <WizardSprite side={side === "you" ? "you" : "opponent"} />
       <div
         className="hp-track"
         role="meter"

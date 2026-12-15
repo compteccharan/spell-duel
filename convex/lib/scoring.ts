@@ -12,7 +12,7 @@
  *   baseDamage("fire ice bolt shadow arcane", ["fire ice bolt shadow arcane"])
  *                                         → { damage: 20, repeated: true }  // echo after max
  *   baseDamage("fire", ["fire"])          → { damage: 5, repeated: true }   // cross-cast echo
- *   baseDamage("fire!", ["fire"])         → { damage: 5, repeated: true }   // punctuation ignored
+ *   baseDamage("fire!", ["fire"])         → { damage: 5, repeated: true }  // punctuation ignored
  */
 
 const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
@@ -28,6 +28,8 @@ const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
   holy: ["holy", "light", "divine", "radiant", "bless"],
 };
 
+export const ELEMENT_NAMES = Object.keys(ELEMENT_KEYWORDS) as readonly string[];
+
 const DAMAGE_PER_ELEMENT = 5;
 const COMBO_BONUS = 4;
 const LENGTH_CAP_CHARS = 40;
@@ -38,7 +40,14 @@ const CROSS_CAST_PENALTY = 10;
 const MIN_DAMAGE = 5;
 const MAX_DAMAGE = 30;
 
-function tokenize(spell: string): string[] {
+/** Shared duel / practice starting HP after AI-judge rebalance. */
+export const START_HP = 180;
+/** Server-authoritative turn length (ms). */
+export const TURN_MS = 20_000;
+/** Hard cap on a single judged hit. */
+export const MAX_HIT = 60;
+
+export function tokenize(spell: string): string[] {
   return spell
     .toLowerCase()
     .replace(/[^a-z\s]/g, " ")
@@ -47,11 +56,11 @@ function tokenize(spell: string): string[] {
 }
 
 /** Echo key from the same tokens the scorer uses ("fire!" ≡ "fire"). */
-function echoKey(spell: string): string {
+export function echoKey(spell: string): string {
   return tokenize(spell).join(" ");
 }
 
-function matchedElements(words: string[]): Set<string> {
+export function matchedElements(words: string[]): Set<string> {
   const found = new Set<string>();
   for (const [element, keywords] of Object.entries(ELEMENT_KEYWORDS)) {
     if (words.some((w) => keywords.includes(w))) {
@@ -59,6 +68,10 @@ function matchedElements(words: string[]): Set<string> {
     }
   }
   return found;
+}
+
+export function elementsForSpell(spell: string): string[] {
+  return [...matchedElements(tokenize(spell))];
 }
 
 function repeatPenalty(words: string[]): number {
@@ -76,6 +89,7 @@ function repeatPenalty(words: string[]): number {
 /**
  * Pure, sync damage for a typed spell. Clamped to 5–30.
  * Pass recentSpells (same player) to apply a cross-cast echo penalty.
+ * Used as the floor for AI-judged damage and as the timeout fallback.
  */
 export function baseDamage(
   spell: string,
@@ -106,3 +120,5 @@ export function baseDamage(
   const damage = Math.max(MIN_DAMAGE, capped - crossCastPenalty);
   return { damage, repeated };
 }
+
+export { CROSS_CAST_PENALTY, MIN_DAMAGE, MAX_DAMAGE };

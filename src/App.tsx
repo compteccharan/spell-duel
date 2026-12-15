@@ -40,7 +40,12 @@ export default function App() {
   }
 
   if (screen.kind === "practice") {
-    return <DuelScreen onBack={() => setScreen({ kind: "lobby" })} />;
+    return (
+      <DuelScreen
+        displayName={displayName}
+        onBack={() => setScreen({ kind: "lobby" })}
+      />
+    );
   }
 
   if (screen.kind === "room") {
