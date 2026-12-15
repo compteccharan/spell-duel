@@ -1,11 +1,19 @@
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
-import { baseDamage } from "./lib/scoring";
+import { START_HP, TURN_MS } from "./lib/constants";
+import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
+import { isTier, type Tier } from "./lib/tiers";
+import {
+  WATCHDOG_MS,
+  opponentId,
+  statsForPlayer,
+  type PlayerStats,
+} from "./lib/duel";
 import { isValidRoomCode, makeRoomCode } from "./lib/roomCode";
 
-const START_HP = 100;
 const MAX_CODE_ATTEMPTS = 12;
 const DEFAULT_DISPLAY_NAME = "Wizard";
 
@@ -14,6 +22,9 @@ const DEFAULT_DISPLAY_NAME = "Wizard";
  * to the previous loser. Why not simultaneous? Two typists racing invites draws
  * and double-casts; Convex mutations are serializable so a turnPlayerId check
  * is trivial and fair.
+ *
+ * Casts are pending → AI judge action → applyJudgement. A 20s turnDeadline
+ * fizzles the turn if the counter is unchanged; pending judgement pauses it.
  */
 
 async function ensurePlayer(
@@ -69,17 +80,6 @@ async function playerByGuest(
     .unique();
 }
 
-function opponentId(
-  duel: Doc<"duels">,
-  casterId: Id<"players">,
-): Id<"players"> {
-  return duel.player1Id === casterId ? duel.player2Id : duel.player1Id;
-}
-
-function hpField(duel: Doc<"duels">, playerId: Id<"players">): "player1Hp" | "player2Hp" {
-  return duel.player1Id === playerId ? "player1Hp" : "player2Hp";
-}
-
 async function startDuel(
   ctx: MutationCtx,
   room: Doc<"rooms">,
@@ -88,6 +88,9 @@ async function startDuel(
   if (!room.challengerPlayerId) {
     throw new ConvexError("Room is not ready.");
   }
+  const now = Date.now();
+  const turnCounter = 0;
+  const turnDeadline = now + TURN_MS;
   const duelId = await ctx.db.insert("duels", {
     roomId: room._id,
     player1Id: room.hostPlayerId,
@@ -97,21 +100,24 @@ async function startDuel(
     player1Hp: START_HP,
     player2Hp: START_HP,
     turnPlayerId,
-    startedAt: Date.now(),
+    turnCounter,
+    turnDeadline,
+    startedAt: now,
   });
   await ctx.db.patch(room._id, {
     status: "ready",
     activeDuelId: duelId,
   });
+  await ctx.scheduler.runAfter(TURN_MS, internal.judgement.fizzleTurn, {
+    duelId,
+    turnCounter,
+  });
   return duelId;
 }
 
-/** Loser goes first. Finished duels always set winnerId (cast KO or leave forfeit). */
+/** Loser goes first. Abandoned rooms stay closed, so rematch always has a winner. */
 function rematchFirstPlayer(prev: Doc<"duels">): Id<"players"> {
-  if (!prev.winnerId) {
-    throw new ConvexError("Previous duel has no winner.");
-  }
-  return opponentId(prev, prev.winnerId);
+  return opponentId(prev, prev.winnerId!);
 }
 
 /** Create a waiting room with a short shareable code. */
@@ -205,7 +211,7 @@ export const joinRoom = mutation({
   },
 });
 
-/** Reactive room snapshot for both clients (HP, turn, last cast). */
+/** Reactive room snapshot for both clients (HP, turn, last cast, timer, stats). */
 export const getRoom = query({
   args: {
     code: v.string(),
@@ -239,34 +245,67 @@ export const getRoom = query({
       casterName: string;
       casterPlayerId: Id<"players">;
       createdAt: number;
+      tier: Tier | null;
+      narration: string | null;
+      status: string;
+      elements: string[];
+    } | null = null;
+
+    let pendingCast: {
+      spellId: Id<"spells">;
+      text: string;
+      casterName: string;
+      casterPlayerId: Id<"players">;
+    } | null = null;
+
+    let stats: {
+      player1: PlayerStats;
+      player2: PlayerStats;
     } | null = null;
 
     if (duel) {
+      if (duel.pendingCastId) {
+        const pending = await ctx.db.get(duel.pendingCastId);
+        if (pending?.playerId) {
+          const caster = await ctx.db.get(pending.playerId);
+          pendingCast = {
+            spellId: pending._id,
+            text: pending.text,
+            casterName: caster?.displayName ?? "Wizard",
+            casterPlayerId: pending.playerId,
+          };
+        }
+      }
+
       const recent = await ctx.db
         .query("spells")
         .withIndex("by_duelId", (q) => q.eq("duelId", duel!._id))
         .order("desc")
-        .take(1);
-      const spell = recent[0];
+        .take(8);
+      const spell = recent.find(
+        (s) => s.status === "applied" || s.status === "fizzled",
+      );
       if (spell?.playerId) {
         const caster = await ctx.db.get(spell.playerId);
-        const prior = await ctx.db
-          .query("spells")
-          .withIndex("by_duelId_and_playerId", (q) =>
-            q.eq("duelId", duel!._id).eq("playerId", spell.playerId!),
-          )
-          .order("desc")
-          .take(6);
-        const earlier = prior.slice(1).map((s) => s.text);
         lastCast = {
           text: spell.text,
           damage: spell.damage,
-          repeated: baseDamage(spell.text, earlier).repeated,
+          repeated: spell.repeated ?? false,
           casterName: caster?.displayName ?? "Wizard",
           casterPlayerId: spell.playerId,
-          createdAt: spell.createdAt,
+          createdAt: spell.appliedAt ?? spell.createdAt,
+          tier: spell.tier && isTier(spell.tier) ? spell.tier : null,
+          narration: spell.narration ?? null,
+          status: spell.status ?? "applied",
+          elements: spell.elements ?? [],
         };
       }
+
+      const [player1, player2] = await Promise.all([
+        statsForPlayer(ctx, duel, duel.player1Id),
+        statsForPlayer(ctx, duel, duel.player2Id),
+      ]);
+      stats = { player1, player2 };
     }
 
     return {
@@ -289,6 +328,11 @@ export const getRoom = query({
             player1Hp: duel.player1Hp,
             player2Hp: duel.player2Hp,
             turnPlayerId: duel.turnPlayerId,
+            turnDeadline: duel.pendingCastId
+              ? null
+              : (duel.turnDeadline ?? null),
+            turnCounter: duel.turnCounter ?? 0,
+            pendingCastId: duel.pendingCastId ?? null,
             winnerId: duel.winnerId ?? null,
             endReason: duel.endReason ?? null,
             startedAt: duel.startedAt,
@@ -296,11 +340,19 @@ export const getRoom = query({
           }
         : null,
       lastCast,
+      pendingCast,
+      stats,
+      startHp: START_HP,
+      turnMs: TURN_MS,
     };
   },
 });
 
-/** Server-authoritative cast for live rooms. Never trust client damage/HP. */
+/**
+ * Server-authoritative cast for live rooms.
+ * Inserts a pending spell, locks the turn, schedules the AI judge.
+ * Damage / turn switch happen in applyJudgement.
+ */
 export const castInRoom = mutation({
   args: {
     roomCode: v.string(),
@@ -342,8 +394,15 @@ export const castInRoom = mutation({
     if (!duel || duel.status !== "active") {
       throw new ConvexError("Duel is not active.");
     }
+    if (duel.pendingCastId) {
+      throw new ConvexError("A spell is already being judged.");
+    }
     if (duel.turnPlayerId !== caster._id) {
       throw new ConvexError("It is not your turn.");
+    }
+    const now = Date.now();
+    if (duel.turnDeadline != null && now > duel.turnDeadline) {
+      throw new ConvexError("Too slow - the turn passed");
     }
 
     const recent = await ctx.db
@@ -352,46 +411,50 @@ export const castInRoom = mutation({
         q.eq("duelId", duel._id).eq("playerId", caster._id),
       )
       .order("desc")
-      .take(5);
-    const recentSpells = recent.map((row) => row.text);
+      .take(8);
+    const recentSpells = recent
+      .filter((row) => row.status !== "fizzled" && row.status !== "pending")
+      .map((row) => row.text);
 
-    const { damage, repeated } = baseDamage(text, recentSpells);
-    const foeId = opponentId(duel, caster._id);
-    const foeHpKey = hpField(duel, foeId);
-    const nextFoeHp = Math.max(0, duel[foeHpKey] - damage);
+    const { damage: floorDamage, repeated } = baseDamage(text, recentSpells);
+    const turnStartedAt =
+      duel.turnDeadline != null
+        ? duel.turnDeadline - TURN_MS
+        : duel.startedAt;
+    const castTimeMs = Math.max(0, now - turnStartedAt);
 
-    await ctx.db.insert("spells", {
+    const spellId = await ctx.db.insert("spells", {
       text,
       player: caster.guestId ?? String(caster._id),
-      damage,
-      createdAt: Date.now(),
+      guestId: caster.guestId ?? args.guestId,
+      casterName: caster.displayName,
+      damage: 0,
+      createdAt: now,
       roomId: room._id,
       duelId: duel._id,
       playerId: caster._id,
+      status: "pending",
+      baseDamage: floorDamage,
+      normalizedKey: cacheKey(text),
+      elements: elementsForSpell(text),
+      castTimeMs,
+      repeated,
     });
 
-    const patch: {
-      player1Hp?: number;
-      player2Hp?: number;
-      turnPlayerId: Id<"players">;
-      status?: "finished";
-      winnerId?: Id<"players">;
-      endReason?: "ko" | "forfeit";
-      endedAt?: number;
-    } = {
-      turnPlayerId: foeId,
-    };
-    patch[foeHpKey] = nextFoeHp;
+    // Lock turn + pause timer (deadline cleared until apply).
+    await ctx.db.patch(duel._id, {
+      pendingCastId: spellId,
+      turnDeadline: undefined,
+    });
 
-    if (nextFoeHp <= 0) {
-      patch.status = "finished";
-      patch.winnerId = caster._id;
-      patch.endReason = "ko";
-      patch.endedAt = Date.now();
-    }
+    await ctx.scheduler.runAfter(0, internal.judge.judgeCast, { spellId });
+    await ctx.scheduler.runAfter(
+      WATCHDOG_MS,
+      internal.judgement.watchdogPendingCast,
+      { spellId },
+    );
 
-    await ctx.db.patch(duel._id, patch);
-    return { damage, repeated };
+    return { spellId, pending: true as const, repeated };
   },
 });
 
@@ -474,6 +537,8 @@ export const leaveRoom = mutation({
             winnerId,
             endReason: "forfeit",
             endedAt: Date.now(),
+            pendingCastId: undefined,
+            turnDeadline: undefined,
           });
         }
       }
