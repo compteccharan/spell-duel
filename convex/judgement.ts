@@ -14,7 +14,7 @@ import {
   clampTier,
   ensureCasterPlaceholder,
   fallbackNarration,
-  fillNarrationTemplate,
+  fillCaster,
   finalJudgedDamage,
   injectionCapTier,
   isEpicPlus,
@@ -82,6 +82,18 @@ export const getCastContext = internalQuery({
       }
     }
 
+    let opponentName = "the Dummy";
+    if (spell.duelId && spell.playerId) {
+      const duel = await ctx.db.get(spell.duelId);
+      if (duel) {
+        const foeId = opponentId(duel, spell.playerId);
+        const foe = await ctx.db.get(foeId);
+        if (foe?.displayName?.trim()) {
+          opponentName = foe.displayName.trim();
+        }
+      }
+    }
+
     const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
     const cached =
       normalizedKey === ""
@@ -98,6 +110,7 @@ export const getCastContext = internalQuery({
       text: spell.text,
       status: spell.status ?? "applied",
       casterName,
+      opponentName,
       guestId,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
@@ -282,9 +295,20 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     casterName =
       (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
   }
+  let opponentName = "the Dummy";
+  if (spell.duelId && spell.playerId) {
+    const duelForName = await ctx.db.get(spell.duelId);
+    if (duelForName) {
+      const foeId = opponentId(duelForName, spell.playerId);
+      const foe = await ctx.db.get(foeId);
+      if (foe?.displayName?.trim()) {
+        opponentName = foe.displayName.trim();
+      }
+    }
+  }
   const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
   const template = ensureCasterPlaceholder(args.narration, casterName);
-  const narration = fillNarrationTemplate(template, casterName);
+  const narration = fillCaster(template, casterName, opponentName);
   const base = spell.baseDamage ?? spell.damage;
   const repeated = spell.repeated ?? false;
 
@@ -439,12 +463,23 @@ export const watchdogPendingCast = internalMutation({
       casterName =
         (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
     }
+    let opponentName = "the Dummy";
+    if (spell.duelId && spell.playerId) {
+      const duel = await ctx.db.get(spell.duelId);
+      if (duel) {
+        const foeId = opponentId(duel, spell.playerId);
+        const foe = await ctx.db.get(foeId);
+        if (foe?.displayName?.trim()) {
+          opponentName = foe.displayName.trim();
+        }
+      }
+    }
     const base = spell.baseDamage ?? spell.damage;
     let tier = tierFromBaseDamage(base);
     const inj = injectionCapTier(spell.text);
     if (inj) tier = clampTier(tier, inj);
     const multiplier = 0.45;
-    const narration = fallbackNarration(tier, casterName);
+    const narration = fallbackNarration(tier, casterName, opponentName);
 
     return await applyJudgementCore(ctx, {
       spellId: args.spellId,

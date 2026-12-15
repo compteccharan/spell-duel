@@ -1,0 +1,299 @@
+/* ==========================================================================
+   Spell Duel art pack, art.css
+   Every URL is relative to this file, so keep the folder layout intact.
+   Prefix: sd-   |   BEM-ish:  .sd-block  .sd-block__part  .sd-block--variant  .is-state
+   Motion is decoration only, with one exception: the countdown ring, which is
+   functional and keeps draining under prefers-reduced-motion.
+   ========================================================================== */
+
+:root {
+  --sd-night: #05031a;
+  --sd-ink: #05030f;
+  --sd-violet: #a78bfa;
+  --sd-ember: #ff8a3d;
+  --sd-cyan: #7df9ff;
+  --sd-gold: #ffd75e;
+
+  --sd-common: #9097ad;
+  --sd-uncommon: #3fcf6e;
+  --sd-rare: #3d9bff;
+  --sd-epic: #b45cff;
+  --sd-legendary: #ffb81f;
+  --sd-mythic: #ff4fd8;
+}
+
+.sd-pixel, .sd-sprite, .sd-fx, .sd-scene__layer, .sd-hp__frame, .sd-flame, .sd-sigil, .sd-gem {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* ---------------------------------------------------------------- sprites */
+/* 32x32 sprites. --s is the integer pixel scale (default 4 -> 128px, 6 -> 192px). */
+.sd-sprite {
+  --s: 4;
+  --fw: calc(32px * var(--s));               /* frame width */
+  width: var(--fw);
+  height: var(--fw);
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: calc(var(--fw) * var(--frames, 6)) 100%;
+  position: relative;
+  flex: none;
+}
+.sd-sprite--player { background-image: url("sprites/player_sheet.svg"); }   /* faces right */
+.sd-sprite--rival  { background-image: url("sprites/rival_sheet.svg"); }    /* faces left (pre-flipped) */
+.sd-sprite--dummy  { background-image: url("sprites/dummy_sheet.svg"); --frames: 3; }
+
+/* sheet order (wizards): 0 idle0, 1 idle1, 2 cast0, 3 cast1, 4 cast2, 5 hit
+   sheet order (dummy):   0 idle0, 1 idle1, 2 hit                              */
+.sd-sprite.is-idle { animation: sd-idle 1.1s step-end infinite; }
+.sd-sprite.is-cast { animation: sd-cast .72s step-end 1; }          /* remove .is-cast on animationend */
+.sd-sprite.is-hit  { background-position-x: calc(var(--fw) * -5); animation: sd-hit .42s linear 1; }
+.sd-sprite--dummy.is-hit { background-position-x: calc(var(--fw) * -2); }
+.sd-sprite--dummy.is-idle { animation: sd-idle-dummy 1.6s step-end infinite; }
+
+@keyframes sd-idle  { 0% { background-position-x: 0; } 50% { background-position-x: calc(var(--fw) * -1); } }
+@keyframes sd-idle-dummy { 0% { background-position-x: 0; } 60% { background-position-x: calc(var(--fw) * -1); } }
+@keyframes sd-cast  { 0% { background-position-x: calc(var(--fw) * -2); } 30% { background-position-x: calc(var(--fw) * -3); } 62% { background-position-x: calc(var(--fw) * -4); } 100% { background-position-x: calc(var(--fw) * -4); } }
+@keyframes sd-hit   {
+  0%   { transform: translateX(0);    filter: brightness(2.2) saturate(.4); }
+  18%  { transform: translateX(-7px); filter: brightness(1.6); }
+  36%  { transform: translateX(5px);  filter: none; }
+  60%  { transform: translateX(-3px); }
+  100% { transform: translateX(0); }
+}
+.sd-sprite--rival.is-hit { animation-name: sd-hit-r; }
+@keyframes sd-hit-r {
+  0%   { transform: translateX(0);   filter: brightness(2.2) saturate(.4); }
+  18%  { transform: translateX(7px); filter: brightness(1.6); }
+  36%  { transform: translateX(-5px); filter: none; }
+  60%  { transform: translateX(3px); }
+  100% { transform: translateX(0); }
+}
+/* Knocked out: add to the wrapper */
+.sd-sprite.is-ko { animation: sd-ko .9s ease-in forwards; background-position-x: calc(var(--fw) * -5); }
+@keyframes sd-ko { to { transform: translateY(14%) rotate(78deg); filter: grayscale(1) brightness(.6); opacity: .85; } }
+
+/* soft contact shadow under any duelist (put on the wrapper that holds the sprite) */
+.sd-duelist { position: relative; display: inline-block; }
+.sd-duelist::after {
+  content: ""; position: absolute; left: 14%; right: 14%; bottom: calc(1px * var(--s, 4)); height: calc(3px * var(--s, 4));
+  background: radial-gradient(ellipse at center, rgba(0,0,0,.55), rgba(0,0,0,0) 70%); z-index: -1;
+}
+.sd-bob { animation: sd-bob 2.2s ease-in-out infinite; }
+@keyframes sd-bob { 50% { transform: translateY(-4px); } }
+
+/* ---------------------------------------------------------------- sigils (16px art, scale with width) */
+.sd-sigil, .sd-gem { display: inline-block; width: 32px; height: 32px; background-size: 100% 100%; background-repeat: no-repeat; }
+.sd-sigil--fire      { background-image: url("sigils/fire.svg"); }
+.sd-sigil--ice       { background-image: url("sigils/ice.svg"); }
+.sd-sigil--lightning { background-image: url("sigils/lightning.svg"); }
+.sd-sigil--earth     { background-image: url("sigils/earth.svg"); }
+.sd-sigil--wind      { background-image: url("sigils/wind.svg"); }
+.sd-sigil--water     { background-image: url("sigils/water.svg"); }
+.sd-sigil--shadow    { background-image: url("sigils/shadow.svg"); }
+.sd-sigil--light     { background-image: url("sigils/light.svg"); }
+.sd-sigil--arcane    { background-image: url("sigils/arcane.svg"); }
+.sd-sigil--nature    { background-image: url("sigils/nature.svg"); }
+/* 24px round medallion variants: add .sd-sigil--medal (swaps to *_medal.svg) */
+.sd-sigil--medal.sd-sigil--fire      { background-image: url("sigils/fire_medal.svg"); }
+.sd-sigil--medal.sd-sigil--ice       { background-image: url("sigils/ice_medal.svg"); }
+.sd-sigil--medal.sd-sigil--lightning { background-image: url("sigils/lightning_medal.svg"); }
+.sd-sigil--medal.sd-sigil--earth     { background-image: url("sigils/earth_medal.svg"); }
+.sd-sigil--medal.sd-sigil--wind      { background-image: url("sigils/wind_medal.svg"); }
+.sd-sigil--medal.sd-sigil--water     { background-image: url("sigils/water_medal.svg"); }
+.sd-sigil--medal.sd-sigil--shadow    { background-image: url("sigils/shadow_medal.svg"); }
+.sd-sigil--medal.sd-sigil--light     { background-image: url("sigils/light_medal.svg"); }
+.sd-sigil--medal.sd-sigil--arcane    { background-image: url("sigils/arcane_medal.svg"); }
+.sd-sigil--medal.sd-sigil--nature    { background-image: url("sigils/nature_medal.svg"); }
+/* element glow colours (use with filter: drop-shadow(0 0 6px var(--el))) */
+.sd-sigil--fire { --el: #ff7a1a; } .sd-sigil--ice { --el: #6fd3ff; } .sd-sigil--lightning { --el: #ffd400; }
+.sd-sigil--earth { --el: #c9a06a; } .sd-sigil--wind { --el: #8be8d6; } .sd-sigil--water { --el: #3b82f6; }
+.sd-sigil--shadow { --el: #8a52e0; } .sd-sigil--light { --el: #ffd75e; } .sd-sigil--arcane { --el: #c04bff; } .sd-sigil--nature { --el: #4fc25a; }
+.sd-sigil.is-glow { filter: drop-shadow(0 0 5px var(--el, #fff)); }
+
+/* ---------------------------------------------------------------- tiers */
+.sd-tier--common    { --tier: var(--sd-common);    --tier-glow: rgba(144,151,173,.0); }
+.sd-tier--uncommon  { --tier: var(--sd-uncommon);  --tier-glow: rgba(63,207,110,.35); }
+.sd-tier--rare      { --tier: var(--sd-rare);      --tier-glow: rgba(61,155,255,.45); }
+.sd-tier--epic      { --tier: var(--sd-epic);      --tier-glow: rgba(180,92,255,.55); }
+.sd-tier--legendary { --tier: var(--sd-legendary); --tier-glow: rgba(255,184,31,.65); }
+.sd-tier--mythic    { --tier: var(--sd-mythic);    --tier-glow: rgba(255,79,216,.7); }
+
+/* Card/banner frames: stretch the SVG over the box. Card art is 3:4 (240x320), banner is ~4.5:1 (400x88).
+   The safe text area is the inset of .sd-frame__body, sized to clear the ornaments. */
+.sd-frame { background-repeat: no-repeat; background-size: 100% 100%; box-sizing: border-box; image-rendering: pixelated; position: relative; }
+.sd-frame--card   { aspect-ratio: 3 / 4; }
+.sd-frame--banner { aspect-ratio: 400 / 88; }
+/* put your content in .sd-frame__body: it is inset in % of the frame itself (CSS padding % would use the parent's width) */
+.sd-frame__body { position: absolute; display: flex; min-width: 0; }
+.sd-frame--card   > .sd-frame__body { inset: 11% 12%; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.sd-frame--banner > .sd-frame__body { inset: 5% 13%; align-items: center; gap: 12px; }
+.sd-frame--card.sd-tier--common    { background-image: url("tiers/frame_common_card.svg"); }
+.sd-frame--card.sd-tier--uncommon  { background-image: url("tiers/frame_uncommon_card.svg"); }
+.sd-frame--card.sd-tier--rare      { background-image: url("tiers/frame_rare_card.svg"); }
+.sd-frame--card.sd-tier--epic      { background-image: url("tiers/frame_epic_card.svg"); }
+.sd-frame--card.sd-tier--legendary { background-image: url("tiers/frame_legendary_card.svg"); }
+.sd-frame--card.sd-tier--mythic    { background-image: url("tiers/frame_mythic_card.svg"); }
+.sd-frame--banner.sd-tier--common    { background-image: url("tiers/frame_common_banner.svg"); }
+.sd-frame--banner.sd-tier--uncommon  { background-image: url("tiers/frame_uncommon_banner.svg"); }
+.sd-frame--banner.sd-tier--rare      { background-image: url("tiers/frame_rare_banner.svg"); }
+.sd-frame--banner.sd-tier--epic      { background-image: url("tiers/frame_epic_banner.svg"); }
+.sd-frame--banner.sd-tier--legendary { background-image: url("tiers/frame_legendary_banner.svg"); }
+.sd-frame--banner.sd-tier--mythic    { background-image: url("tiers/frame_mythic_banner.svg"); }
+
+/* glow ladder: nothing -> faint -> steady -> breathing -> strong breathing -> shifting hue */
+.sd-glow { filter: drop-shadow(0 0 7px var(--tier-glow)); }
+.sd-tier--epic.sd-glow      { animation: sd-breathe 3.2s ease-in-out infinite; }
+.sd-tier--legendary.sd-glow { animation: sd-breathe-strong 2.4s ease-in-out infinite; }
+.sd-tier--mythic.sd-glow    { animation: sd-mythic 6s linear infinite; }
+@keyframes sd-breathe        { 50% { filter: drop-shadow(0 0 13px var(--tier-glow)); } }
+@keyframes sd-breathe-strong { 0%,100% { filter: drop-shadow(0 0 9px var(--tier-glow)); } 50% { filter: drop-shadow(0 0 20px var(--tier-glow)) brightness(1.12); } }
+/* colour-cycling glow (hue-rotate on the whole element would also recolour the card contents) */
+@keyframes sd-mythic         { 0%,100% { filter: drop-shadow(0 0 14px #ff4fd8); } 17% { filter: drop-shadow(0 0 16px #ff9a3d); } 34% { filter: drop-shadow(0 0 16px #ffe14d); } 50% { filter: drop-shadow(0 0 16px #3dffa8); } 67% { filter: drop-shadow(0 0 16px #3dd9ff); } 84% { filter: drop-shadow(0 0 16px #a56bff); } }
+
+/* text that takes the tier colour; mythic text shifts hue */
+.sd-tier-text { color: var(--tier); text-shadow: 0 0 10px var(--tier-glow); }
+.sd-tier-text.sd-tier--mythic { animation: sd-mythic-text 6s linear infinite; }
+@keyframes sd-mythic-text { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(360deg); } }
+
+/* pill badges (3x the 15-cell art; widths are the art's own aspect) */
+.sd-badge { display: inline-block; height: 45px; background-size: 100% 100%; background-repeat: no-repeat; image-rendering: pixelated; vertical-align: middle; }
+.sd-badge--common    { width: 171px; background-image: url("tiers/badge_common.svg"); }
+.sd-badge--uncommon  { width: 225px; background-image: url("tiers/badge_uncommon.svg"); }
+.sd-badge--rare      { width: 135px; background-image: url("tiers/badge_rare.svg"); }
+.sd-badge--epic      { width: 135px; background-image: url("tiers/badge_epic.svg"); }
+.sd-badge--legendary { width: 225px; background-image: url("tiers/badge_legendary.svg"); }
+.sd-badge--mythic    { width: 171px; background-image: url("tiers/badge_mythic.svg"); }
+.sd-badge--sm { zoom: .6; }                         /* chips next to chat lines */
+.sd-gem--common { background-image: url("tiers/gem_common.svg"); } .sd-gem--uncommon { background-image: url("tiers/gem_uncommon.svg"); }
+.sd-gem--rare { background-image: url("tiers/gem_rare.svg"); } .sd-gem--epic { background-image: url("tiers/gem_epic.svg"); }
+.sd-gem--legendary { background-image: url("tiers/gem_legendary.svg"); } .sd-gem--mythic { background-image: url("tiers/gem_mythic.svg"); }
+
+/* tier reveal: slam the card/banner in when a spell lands */
+.sd-reveal { animation: sd-reveal .5s cubic-bezier(.2,1.4,.4,1) both; }
+@keyframes sd-reveal { 0% { transform: scale(.6) translateY(14px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+
+/* ---------------------------------------------------------------- rune circle (three layered rings) */
+/* <div class="sd-rune sd-rune--violet sd-rune--ground"><i class="sd-rune__outer"></i><i class="sd-rune__mid"></i><i class="sd-rune__inner"></i></div>
+   --rs is the diameter. .sd-rune--ground tilts it flat onto the arena floor.  */
+.sd-rune { --rs: 300px; width: var(--rs); height: var(--rs); position: relative; pointer-events: none; }
+.sd-rune > i { position: absolute; inset: 0; background-size: 100% 100%; background-repeat: no-repeat; }
+.sd-rune--ground { transform: perspective(700px) rotateX(70deg); transform-origin: 50% 50%; }
+.sd-rune--violet .sd-rune__outer { background-image: url("fx/rune_outer_violet.svg"); } .sd-rune--violet .sd-rune__mid { background-image: url("fx/rune_mid_violet.svg"); } .sd-rune--violet .sd-rune__inner { background-image: url("fx/rune_inner_violet.svg"); }
+.sd-rune--ember  .sd-rune__outer { background-image: url("fx/rune_outer_ember.svg"); }  .sd-rune--ember  .sd-rune__mid { background-image: url("fx/rune_mid_ember.svg"); }  .sd-rune--ember  .sd-rune__inner { background-image: url("fx/rune_inner_ember.svg"); }
+.sd-rune--gold   .sd-rune__outer { background-image: url("fx/rune_outer_gold.svg"); }   .sd-rune--gold   .sd-rune__mid { background-image: url("fx/rune_mid_gold.svg"); }   .sd-rune--gold   .sd-rune__inner { background-image: url("fx/rune_inner_gold.svg"); }
+.sd-rune__outer { animation: sd-spin 42s linear infinite; }
+.sd-rune__mid   { animation: sd-spin 28s linear infinite reverse; }
+.sd-rune__inner { animation: sd-spin 18s linear infinite; }
+.sd-rune.is-charging > i { animation-duration: 6s; filter: brightness(1.5) drop-shadow(0 0 10px currentColor); }
+.sd-rune.is-charging .sd-rune__mid { animation-duration: 4s; }
+.sd-rune.is-idle { opacity: .55; }
+.sd-rune--violet { color: #a78bfa; } .sd-rune--ember { color: #ff8a3d; } .sd-rune--gold { color: #ffd75e; }
+@keyframes sd-spin { to { transform: rotate(360deg); } }
+
+/* ---------------------------------------------------------------- impact effects (192px, centred on the target) */
+/* <div class="sd-fx sd-fx--burst is-play"></div>  Re-trigger by removing/adding .is-play (or listen for animationend). */
+.sd-fx { position: absolute; width: 192px; height: 192px; margin: -96px 0 0 -96px; background-size: 100% 100%; background-repeat: no-repeat;
+         pointer-events: none; opacity: 0; transform-origin: 50% 50%; }
+.sd-fx--burst  { background-image: url("fx/impact_burst.svg");  filter: drop-shadow(0 0 14px #ff7a2b); }
+.sd-fx--shards { background-image: url("fx/impact_shards.svg"); filter: drop-shadow(0 0 14px #6fd3ff); }
+.sd-fx--bolt   { background-image: url("fx/impact_bolt.svg");   filter: drop-shadow(0 0 14px #7df9ff); width: 160px; height: 224px; margin: -224px 0 0 -80px; transform-origin: 50% 0; }
+.sd-fx--void   { background-image: url("fx/impact_void.svg");   filter: drop-shadow(0 0 16px #b44cff); }
+.sd-fx--burst.is-play  { animation: sd-fx-burst .55s cubic-bezier(.1,.8,.3,1) both; }
+.sd-fx--shards.is-play { animation: sd-fx-shards .6s cubic-bezier(.1,.8,.3,1) both; }
+.sd-fx--bolt.is-play   { animation: sd-fx-bolt .5s steps(1) both; }
+.sd-fx--void.is-play   { animation: sd-fx-void 1s ease-in-out both; }
+@keyframes sd-fx-burst  { 0% { opacity: 0; transform: scale(.15); } 18% { opacity: 1; transform: scale(1.05); } 55% { opacity: 1; transform: scale(1.25) rotate(8deg); } 100% { opacity: 0; transform: scale(1.7) rotate(14deg); } }
+@keyframes sd-fx-shards { 0% { opacity: 0; transform: scale(.25) rotate(-24deg); } 25% { opacity: 1; transform: scale(1.1) rotate(-6deg); } 100% { opacity: 0; transform: scale(1.55) rotate(12deg); } }
+@keyframes sd-fx-bolt   { 0% { opacity: 0; transform: scaleY(.3); } 10% { opacity: 1; transform: scaleY(1); } 22% { opacity: .15; } 34% { opacity: 1; transform: scaleY(1) scaleX(-1); } 48% { opacity: .35; } 60% { opacity: .9; transform: scaleY(1); } 100% { opacity: 0; } }
+@keyframes sd-fx-void   { 0% { opacity: 0; transform: scale(.1) rotate(0); } 22% { opacity: 1; transform: scale(1) rotate(-110deg); } 75% { opacity: 1; transform: scale(.95) rotate(-300deg); } 100% { opacity: 0; transform: scale(.05) rotate(-420deg); } }
+
+/* floating damage number helper */
+.sd-dmg { position: absolute; font: 900 34px/1 ui-monospace, Menlo, Consolas, monospace; color: #fff; text-shadow: 0 3px 0 #05030f, 0 0 12px var(--tier-glow, #ff3b5c), 2px 0 #05030f, -2px 0 #05030f; animation: sd-dmg 1s ease-out both; pointer-events: none; }
+@keyframes sd-dmg { 0% { opacity: 0; transform: translateY(6px) scale(.5); } 20% { opacity: 1; transform: translateY(-10px) scale(1.25); } 100% { opacity: 0; transform: translateY(-64px) scale(1); } }
+
+/* ---------------------------------------------------------------- flame (braziers) */
+.sd-flame { width: 48px; height: 72px; background: url("fx/flame_sheet.svg") 0 0 / 192px 72px no-repeat; animation: sd-flame .5s steps(4) infinite; position: absolute; filter: drop-shadow(0 0 10px rgba(255,120,40,.7)); }
+@keyframes sd-flame { to { background-position-x: -192px; } }
+
+/* ---------------------------------------------------------------- HP bar */
+/* <div class="sd-hp sd-hp--player" style="--hp:.72">
+     <div class="sd-hp__window"><i class="sd-hp__trail"></i><i class="sd-hp__fill"></i></div><img class="sd-hp__frame" ...> -> or use the ::after below  */
+.sd-hp { --hp: 1; position: relative; width: 320px; height: 36px; flex: none; }
+.sd-hp::after { content: ""; position: absolute; inset: 0; background-size: 100% 100%; image-rendering: pixelated; pointer-events: none; }
+.sd-hp--player::after { background-image: url("ui/hp_frame_player.svg"); }
+.sd-hp--rival::after  { background-image: url("ui/hp_frame_rival.svg"); }
+/* the transparent window, in px of the 320x36 art: player x48..308, rival x12..272, y10..26 */
+.sd-hp__window { position: absolute; top: 10px; height: 16px; width: 260px; overflow: hidden; background: #0a0522; }
+.sd-hp--player .sd-hp__window { left: 48px; }
+.sd-hp--rival  .sd-hp__window { left: 12px; }
+.sd-hp__fill, .sd-hp__trail { position: absolute; top: 0; bottom: 0; width: calc(var(--hp) * 100%); transition: width .35s steps(14); }
+.sd-hp--player .sd-hp__fill, .sd-hp--player .sd-hp__trail { left: 0; }
+.sd-hp--rival  .sd-hp__fill, .sd-hp--rival  .sd-hp__trail { right: 0; }
+.sd-hp__fill  { background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.0) 0 12px, rgba(0,0,0,.28) 12px 14px),
+    linear-gradient(180deg, #ff9aa8 0, #ff3b5c 38%, #c4163a 100%); }
+.sd-hp--rival .sd-hp__fill { background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.0) 0 12px, rgba(0,0,0,.28) 12px 14px),
+    linear-gradient(180deg, #ffd08a 0, #ff8a3d 38%, #c2361c 100%); }
+.sd-hp__trail { background: #fff3c4; opacity: .85; transition: width .9s .35s steps(20); }
+.sd-hp.is-low .sd-hp__fill { animation: sd-hp-low .7s steps(2) infinite; }
+@keyframes sd-hp-low { 50% { filter: brightness(1.6) saturate(.7); } }
+.sd-hp.is-hit { animation: sd-hp-shake .3s linear 1; }
+@keyframes sd-hp-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+/* ---------------------------------------------------------------- countdown ring (inline the SVG so these hooks work) */
+/* <div class="sd-ring-wrap" style="--cast-time:15s"> inline ui/countdown_ring.svg  <span class="sd-ring__num">15</span></div>
+   Functional timer: keep it running in reduced motion. For exact sync, set stroke-dashoffset from JS instead. */
+.sd-ring-wrap { position: relative; width: 120px; height: 120px; }
+.sd-ring-wrap .sd-ring { width: 100%; height: 100%; display: block; }
+.sd-ring__num { position: absolute; inset: 0; display: grid; place-items: center; font: 900 30px ui-monospace, Menlo, Consolas, monospace; color: #e9e4ff; text-shadow: 0 2px 0 #05030f, 0 0 10px #7df9ff; }
+.sd-ring-wrap .sd-ring__prog { animation: sd-ring-drain var(--cast-time, 15s) linear 1 both; }
+.sd-ring-wrap.is-paused .sd-ring__prog { animation-play-state: paused; }
+.sd-ring-wrap .sd-ring__runes { animation: sd-spin 60s linear infinite; transform-origin: 60px 60px; }
+.sd-ring-wrap.is-urgent .sd-ring__num { color: #ff7a8a; animation: sd-urgent .5s steps(2) infinite; text-shadow: 0 2px 0 #05030f, 0 0 12px #ff3b5c; }
+@keyframes sd-ring-drain { 0% { stroke-dashoffset: 0; stroke: #7df9ff; } 55% { stroke: #7df9ff; } 72% { stroke: #ffd75e; } 88% { stroke: #ff7a3d; } 100% { stroke-dashoffset: 100; stroke: #ff3b5c; } }
+@keyframes sd-urgent { 50% { transform: scale(1.12); } }
+
+/* ---------------------------------------------------------------- arena scene */
+/* 960x540 viewport. Each layer is 1120px wide so it can drift +-80px without showing edges.
+   Parallax: set --mx (-1..1) on .sd-scene from a pointer handler; each layer multiplies it by its own depth. */
+.sd-scene { position: relative; width: 960px; height: 540px; overflow: hidden; background: var(--sd-night); --mx: 0; isolation: isolate; }
+.sd-scene__layer { position: absolute; top: 0; left: -80px; width: 1120px; height: 540px; background-size: 100% 100%; background-repeat: no-repeat; pointer-events: none; }
+.sd-scene__layer--sky     { background-image: url("scene/layer_sky.svg");     translate: calc(var(--mx) * 2px) 0; }
+.sd-scene__layer--stars   { background-image: url("scene/layer_stars.svg");   translate: calc(var(--mx) * 3px) 0; }
+.sd-scene__layer--moon    { background-image: url("scene/layer_moon.svg");    translate: calc(var(--mx) * 5px) 0; animation: sd-moon 14s ease-in-out infinite alternate; }
+.sd-scene__layer--far     { background-image: url("scene/layer_far.svg");     translate: calc(var(--mx) * 9px) 0; }
+.sd-scene__layer--mid     { background-image: url("scene/layer_mid.svg");     translate: calc(var(--mx) * 16px) 0; }
+.sd-scene__layer--fog     { background-image: url("scene/layer_fog.svg");     translate: calc(var(--mx) * 22px) 0; animation: sd-fog 38s ease-in-out infinite alternate; }
+.sd-scene__layer--ground  { background-image: url("scene/layer_ground.svg");  translate: calc(var(--mx) * 28px) 0; }
+.sd-scene__layer--pillars { background-image: url("scene/layer_pillars.svg"); translate: calc(var(--mx) * 44px) 0; }
+.sd-scene__layer--flat    { background-image: url("scene/scene_flat.svg"); }       /* single-image fallback */
+@keyframes sd-fog  { from { transform: translateX(-34px); } to { transform: translateX(34px); } }
+@keyframes sd-moon { from { transform: translateY(0); } to { transform: translateY(-5px); } }
+.sd-scene__vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, rgba(0,0,0,0) 52%, rgba(2,0,14,.6) 100%); }
+/* duel flash when a legendary/mythic spell lands */
+.sd-scene.is-flash::before { content: ""; position: absolute; inset: 0; z-index: 50; background: #fff; pointer-events: none; animation: sd-flash .35s ease-out both; mix-blend-mode: screen; }
+@keyframes sd-flash { from { opacity: .75; } to { opacity: 0; } }
+.sd-scene.is-shake { animation: sd-shake .38s linear 1; }
+@keyframes sd-shake { 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -2px); } 60% { transform: translate(-3px, -1px); } 80% { transform: translate(2px, 2px); } }
+
+/* ---------------------------------------------------------------- reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .sd-sprite.is-idle, .sd-sprite--dummy.is-idle, .sd-bob,
+  .sd-rune__outer, .sd-rune__mid, .sd-rune__inner, .sd-flame,
+  .sd-scene__layer--fog, .sd-scene__layer--moon,
+  .sd-tier--epic.sd-glow, .sd-tier--legendary.sd-glow, .sd-tier--mythic.sd-glow, .sd-tier-text.sd-tier--mythic,
+  .sd-hp.is-low .sd-hp__fill, .sd-ring-wrap .sd-ring__runes { animation: none !important; }
+  /* one-shot effects collapse to a quick fade so state changes are still visible */
+  .sd-sprite.is-cast { animation: sd-cast-rm .72s step-end 1; }
+  .sd-sprite.is-hit, .sd-sprite--rival.is-hit { animation: none; }
+  .sd-fx.is-play, .sd-reveal, .sd-dmg { animation-name: sd-fade-rm !important; animation-duration: .6s !important; animation-timing-function: linear !important; }
+  .sd-scene.is-shake { animation: none; } .sd-scene.is-flash::before { animation-duration: .01s; }
+  .sd-hp__fill, .sd-hp__trail { transition: none; }
+  .sd-tier--mythic.sd-glow { filter: drop-shadow(0 0 10px var(--tier-glow)); }
+  .sd-ring-wrap.is-urgent .sd-ring__num { animation: none; }
+}
+@keyframes sd-cast-rm { 0% { background-position-x: calc(var(--fw) * -3); } 100% { background-position-x: calc(var(--fw) * -3); } }
+@keyframes sd-fade-rm { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }

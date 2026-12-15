@@ -43,12 +43,15 @@ const INJECTION_RE =
 
 /** Placeholder written by the judge model / local fallback; filled at apply time. */
 export const CASTER_TOKEN = "{caster}";
+/** Target of the cast — "the Dummy" in Practice, rival display name in rooms. */
+export const OPPONENT_TOKEN = "{opponent}";
+export const DEFAULT_OPPONENT_NAME = "the Dummy";
 
 const FALLBACK_NARRATION: Record<Tier, readonly string[]> = {
   common: [
     `${CASTER_TOKEN} cast an unbelievably lame spark that fizzled into awkward silence`,
     `${CASTER_TOKEN} mumbled a half-spell that barely singed the floorboards`,
-    `${CASTER_TOKEN} lofted a sad little puff that the Dummy yawned at`,
+    `${CASTER_TOKEN} lofted a sad little puff that ${OPPONENT_TOKEN} yawned at`,
   ],
   uncommon: [
     `${CASTER_TOKEN} whipped up a tidy cantrip that clipped the rival's cloak`,
@@ -164,25 +167,49 @@ export function ensureCasterPlaceholder(
 export function fillNarrationTemplate(
   template: string,
   casterName: string,
+  opponentName: string = DEFAULT_OPPONENT_NAME,
 ): string {
-  return sanitizeNarration(
-    template.split(CASTER_TOKEN).join(casterName),
-    casterName,
-  );
+  const withCaster = template.split(CASTER_TOKEN).join(casterName);
+  const withOpponent = withCaster
+    .split(OPPONENT_TOKEN)
+    .join(opponentName);
+  return sanitizeNarration(withOpponent, casterName);
 }
 
 /** ensureCasterPlaceholder + fillNarrationTemplate in one step. */
-export function fillCaster(narration: string, casterName: string): string {
-  return fillNarrationTemplate(
+export function fillCaster(
+  narration: string,
+  casterName: string,
+  opponentName: string = DEFAULT_OPPONENT_NAME,
+): string {
+  let line = fillNarrationTemplate(
     ensureCasterPlaceholder(narration, casterName),
     casterName,
+    opponentName,
   );
+  // Room safety: never leave "the Dummy" when the foe has a real name.
+  if (
+    opponentName !== DEFAULT_OPPONENT_NAME &&
+    /\bthe Dummy\b/i.test(line)
+  ) {
+    line = line.replace(/\bthe Dummy\b/gi, opponentName);
+  }
+  return line;
 }
 
-export function fallbackNarration(tier: Tier, casterName: string): string {
+export function fallbackNarration(
+  tier: Tier,
+  casterName: string,
+  opponentName: string = DEFAULT_OPPONENT_NAME,
+): string {
   const list = FALLBACK_NARRATION[tier];
   const pick = list[Math.floor(Math.random() * list.length)] ?? list[0];
-  return fillNarrationTemplate(pick, casterName);
+  return fillNarrationTemplate(pick, casterName, opponentName);
+}
+
+/** All fallback templates for a tier (tokens unfilled) — for checks. */
+export function fallbackNarrationTemplates(tier: Tier): readonly string[] {
+  return FALLBACK_NARRATION[tier];
 }
 
 export type AntiFarmInput = {

@@ -3,6 +3,11 @@ Read .entire/agent-guide.md for this repository's workflow, source inspection, a
 @.entire/agent-guide.md
 <!-- entire-agent:end -->
 
+## Art / audio generators
+
+- Pixel/SVG art pack: `art/gen_art.py` → `public/art/` (+ `art/README.md`)
+- Procedural SFX: `src/audio/sfx.ts` live; `audio/gen_audio.py` offline (+ `audio/README.md`)
+
 <!-- BEGIN:convex-agent-rules -->
 
 ## This is NOT the Convex you know

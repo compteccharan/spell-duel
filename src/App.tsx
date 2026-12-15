@@ -3,6 +3,7 @@ import DuelScreen from "./DuelScreen";
 import Lobby from "./Lobby";
 import RoomScreen from "./RoomScreen";
 import { getDisplayName, saveDisplayName } from "./lib/guest";
+import { unlockAudio } from "./audio/sfx";
 
 type Screen =
   | { kind: "lobby" }
@@ -33,6 +34,16 @@ export default function App() {
     if (screen.kind === "room") setRoomInUrl(screen.code);
     else setRoomInUrl(null);
   }, [screen]);
+
+  useEffect(() => {
+    const unlock = () => unlockAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
 
   function onDisplayNameChange(name: string) {
     setDisplayName(name);

@@ -7,6 +7,10 @@ import assert from "node:assert/strict";
 import { baseDamage, cacheKey } from "../convex/lib/scoring.ts";
 import {
   CASTER_TOKEN,
+  DEFAULT_OPPONENT_NAME,
+  TIERS,
+  fallbackNarration,
+  fallbackNarrationTemplates,
   fillNarrationTemplate,
   narrationTemplateFromLine,
 } from "../convex/lib/tiers.ts";
@@ -63,6 +67,28 @@ import {
     "same CJK spell should echo via cacheKey",
   );
   assert.equal(cacheKey("!!!"), "", "punctuation-only key must be empty");
+}
+
+{
+  // Room fallback narration must never hard-code "Dummy" — use {opponent}.
+  for (const tier of TIERS) {
+    for (const template of fallbackNarrationTemplates(tier)) {
+      assert.ok(
+        !/\bDummy\b/i.test(template),
+        `fallback template for ${tier} must not contain Dummy: ${template}`,
+      );
+    }
+    const roomLine = fallbackNarration(tier, "HostWizard", "RivalMage");
+    assert.ok(
+      !/\bDummy\b/i.test(roomLine),
+      `room fallback for ${tier} must not say Dummy: ${roomLine}`,
+    );
+  }
+  const practiceLine = fallbackNarration("common", "HostWizard", DEFAULT_OPPONENT_NAME);
+  assert.ok(
+    /\bDummy\b/i.test(practiceLine) || !practiceLine.includes("{opponent}"),
+    "practice may still use the Dummy when that is the opponent name",
+  );
 }
 
 console.log("check-lib: ok");

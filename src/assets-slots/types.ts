@@ -12,7 +12,8 @@ export type SpellElement =
   | "water"
   | "earth"
   | "wind"
-  | "holy";
+  | "holy"
+  | "light";
 
 export type SoundName =
   | "cast"
@@ -20,4 +21,5 @@ export type SoundName =
   | "fizzle"
   | "epic"
   | "timer"
-  | "ko";
+  | "ko"
+  | "defeat";
