@@ -67,12 +67,17 @@ export default defineSchema({
   /**
    * Indexed claim that a browser guestId was merged into an account.
    * Survives guest-row deletion so a second account cannot re-claim.
+   * guestPlayerIds keep Supermemory namespaces reachable after the guest row is deleted.
    */
   guestMerges: defineTable({
     guestId: v.string(),
     accountId: v.id("players"),
+    /** Deleted guest player doc ids whose memory namespaces still hold history. */
+    guestPlayerIds: v.optional(v.array(v.id("players"))),
     mergedAt: v.number(),
-  }).index("by_guestId", ["guestId"]),
+  })
+    .index("by_guestId", ["guestId"])
+    .index("by_accountId", ["accountId"]),
 
   rooms: defineTable({
     code: v.string(),
@@ -142,6 +147,11 @@ export default defineSchema({
     endedAt: v.optional(v.number()),
     /** Set when career stats have been applied (idempotent finish). */
     statsAppliedAt: v.optional(v.number()),
+    /**
+     * Legacy unused: was always written with statsAppliedAt and never read
+     * productively. Kept optional so old rows validate; new code never writes it.
+     */
+    memoryScheduledAt: v.optional(v.number()),
   })
     .index("by_roomId", ["roomId"])
     .index("by_status", ["status"])
@@ -218,4 +228,16 @@ export default defineSchema({
     bestCastDamage: v.optional(v.number()),
     endedAt: v.number(),
   }).index("by_playerId_and_endedAt", ["playerId", "endedAt"]),
+
+  /**
+   * Supermemory read/write attempt log (no content/secrets).
+   * Used by internal tests / observability only.
+   */
+  memoryAttempts: defineTable({
+    kind: v.union(v.literal("write"), v.literal("read")),
+    containerTag: v.string(),
+    ok: v.boolean(),
+    reason: v.optional(v.string()),
+    at: v.number(),
+  }).index("by_containerTag_and_at", ["containerTag", "at"]),
 });

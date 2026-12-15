@@ -2,24 +2,25 @@
 
 - **Project:** Spell Duel
 - **Event:** Build Break
-- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, Duel the AI rivals, live 1v1 rooms, and WorkOS AuthKit accounts with guest play + merge.
+- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, Duel the AI rivals, live 1v1 rooms, WorkOS AuthKit accounts with guest play + merge, and Supermemory-backed announcer memory across duels.
 - **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
 - **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
-- **Partner stack:** convex, workos, mastra, sentry
+- **Partner stack:** convex, workos, mastra, supermemory, sentry
 - **Convex features:** schema, indexes, query, mutation, actions, internal functions, scheduled functions, realtime queries, auth
 - **Auth:** WorkOS
 - **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T13:57:17Z
+- **Last updated:** 2026-12-15T14:37:00Z
 
 ## Partner evidence
 
-- **Convex:** schema with players/rooms/duels/spells/judgements/rateLimits/matchHistory, health query, cast + live room mutations/queries, AI judge action + apply/fizzle/watchdog internals, AI duel start/turn scheduler, AuthKit JWT validation (`convex/schema.ts`, `convex/auth.config.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/aiDuel.ts`, `convex/players.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/lib/scoring.ts`, `convex/lib/duel.ts`)
+- **Convex:** schema with players/rooms/duels/spells/judgements/rateLimits/matchHistory/memoryAttempts, health query, cast + live room mutations/queries, AI judge action + apply/fizzle/watchdog internals, AI duel start/turn scheduler, AuthKit JWT validation, Supermemory schedule-from-finish (`convex/schema.ts`, `convex/auth.config.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/aiDuel.ts`, `convex/players.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/memory.ts`, `convex/lib/stats.ts`, `convex/lib/scoring.ts`, `convex/lib/duel.ts`)
 - **WorkOS:** AuthKit sign-in via `@workos-inc/authkit-react` + `ConvexProviderWithAuthKit`, server-verified identity with `ctx.auth` / `convex/auth.config.ts` customJwt providers; staging environment id `environment_01M9VSP7ZMSEZ1G7XT0CE96HBA` (`src/main.tsx`, `convex/auth.config.ts`, `convex/players.ts`, `package.json`)
 - **Mastra:** Spell Duel Judge Agent + AI rival Agent with structured zod JSON (`{tier,multiplier,narration}` / `{taunt,spell}`), shared Gemini Flash-Lite model id `google/gemini-3.5-flash-lite` (`convex/judge.ts`, `convex/ai/rivalAgent.ts`, `convex/ai/model.ts`, `convex/ai/runAiTurn.ts`, `package.json`)
+- **Supermemory:** `supermemory` ^5.1.3 SDK in Node actions; per-player namespace/container tag `spell-duel:player:<playerId>`; writes short duel/practice summaries after finish; recall top ~4 before LLM judge (~1.5s timeout); silent fallback on failure (`convex/memory.ts`, `convex/lib/memoryText.ts`, `convex/lib/stats.ts`, `convex/judge.ts`, `package.json`)
 - **Sentry:** browser tracing, session replay, and React 19 error handlers via Sentry.init (`src/main.tsx`, `package.json`)
 
 ## Art and audio
@@ -60,3 +61,6 @@ Session 7 — Duel the AI. Mastra rival Agent (`convex/ai/rivalAgent.ts`) on the
 
 ### 2026-12-15 - working tree
 Session 8 — real CC0 bed music. Replaced the synthesized ambient drone (pink-noise wind bed) with Vampire's Piano (TAD) for match screens and Catmint (Kistol) for lobby/profile/callback; OGG loops + MP3 fallback in `public/music/`, driven by `src/audio/music.ts` / `useMusicTrack` from App, mute-aware crossfade under SFX. Removed `startAmbient`/`stopAmbient` from the SFX bundle and offline `ambient_loop` render. Credits in README + this log. No Convex backend changes.
+
+### 2026-12-15 - working tree
+Session 9 — Supermemory-powered announcer memory. After each finished PvP/AI duel (and notable epic+ practice casts), a `"use node"` internal action stores a short sanitized summary under namespace/container tag `spell-duel:player:<playerId>` (guest or WorkOS account id). Before LLM judging, recall top ~3–5 memories (~1.5s overall timeout across primary + merged-guest namespaces) into a delimited untrusted PLAYER HISTORY block used only for a narration rewrite after scoring; playful references by `{caster}` name only. Memory-aware casts skip the shared judgements cache write entirely (`shouldCache` / `memoryAware`) so one player's history never leaks to another. Supermemory failures fall back silently to existing narration. Evidence: SDK `supermemory@^5.1.3`, `SUPERMEMORY_API_KEY` via `process.env`, `scripts/check-memory.mts`. Convex features: actions, scheduled functions, schema (`convex/memory.ts`, `convex/memoryLog.ts`, `convex/lib/memoryText.ts`, `convex/lib/stats.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/schema.ts`, `convex/testHelpers.ts`).

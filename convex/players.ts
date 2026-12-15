@@ -147,7 +147,7 @@ export const mergeGuest = mutation({
         throw new ConvexError("That guest belongs to another account.");
       }
       await reassignGuestHistory(ctx, guest, account);
-      await recordGuestMergeClaim(ctx, guestId, account._id);
+      await recordGuestMergeClaim(ctx, guestId, account._id, guest._id);
       await ctx.db.delete(guest._id);
       return { ok: true as const, merged: true as const, reason: "remerged" };
     }
@@ -159,7 +159,7 @@ export const mergeGuest = mutation({
     }
 
     if (guest._id === account._id) {
-      await recordGuestMergeClaim(ctx, guestId, account._id);
+      await recordGuestMergeClaim(ctx, guestId, account._id, guest._id);
       return { ok: true as const, merged: false as const, reason: "self" };
     }
 
@@ -169,7 +169,7 @@ export const mergeGuest = mutation({
 
     await reassignGuestHistory(ctx, guest, account);
 
-    await recordGuestMergeClaim(ctx, guestId, account._id);
+    await recordGuestMergeClaim(ctx, guestId, account._id, guest._id);
 
     // Remove guest row so its guestId index frees up.
     await ctx.db.delete(guest._id);
@@ -177,6 +177,9 @@ export const mergeGuest = mutation({
     return { ok: true as const, merged: true as const };
   },
 });
+
+/** Bounded list of deleted guest player ids whose memory namespaces still apply. */
+const MAX_GUEST_PLAYER_IDS = 8;
 
 async function guestMergeClaim(
   ctx: MutationCtx,
@@ -192,17 +195,27 @@ async function recordGuestMergeClaim(
   ctx: MutationCtx,
   guestId: string,
   accountId: Id<"players">,
+  guestPlayerId?: Id<"players">,
 ) {
   const existing = await guestMergeClaim(ctx, guestId);
   if (existing) {
     if (existing.accountId !== accountId) {
       throw new ConvexError("That guest was already merged into another account.");
     }
+    if (guestPlayerId) {
+      const ids = existing.guestPlayerIds ?? [];
+      if (!ids.includes(guestPlayerId) && ids.length < MAX_GUEST_PLAYER_IDS) {
+        await ctx.db.patch(existing._id, {
+          guestPlayerIds: [...ids, guestPlayerId],
+        });
+      }
+    }
     return;
   }
   await ctx.db.insert("guestMerges", {
     guestId,
     accountId,
+    guestPlayerIds: guestPlayerId ? [guestPlayerId] : [],
     mergedAt: Date.now(),
   });
 }

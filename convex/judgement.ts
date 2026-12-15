@@ -321,6 +321,8 @@ type ApplyArgs = {
   narration: string;
   fromCache: boolean;
   cacheResult?: boolean;
+  /** When true, personal history shaped narration — never write the shared cache. */
+  memoryAware?: boolean;
 };
 
 async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
@@ -343,17 +345,20 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     spell.playerId,
   );
   const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
-  // Convert real names → {caster}/{opponent} before cache; skip cache on leftovers.
-  const cacheTemplate = toCacheNarrationTemplate(
+  // Convert real names → {caster}/{opponent} once; reuse for apply + cache.
+  const tokenizedTemplate = toCacheNarrationTemplate(
     args.narration,
     casterName,
     opponentName,
   );
-  const displayTemplate =
-    cacheTemplate ??
+  const personalizedTemplate =
+    tokenizedTemplate ??
     narrationWithNamePlaceholders(args.narration, casterName, opponentName);
+  // Memory-aware casts must not populate the shared judgements cache at all
+  // (no canned fallback line, no history-influenced tier/narration leak).
+  const cacheTemplate = args.memoryAware ? null : tokenizedTemplate;
   const narration = fillNarrationTemplate(
-    displayTemplate,
+    personalizedTemplate,
     casterName,
     opponentName,
   );
@@ -379,6 +384,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
   });
 
   const shouldCache =
+    !args.memoryAware &&
     args.cacheResult === true &&
     normalizedKey !== "" &&
     cacheTemplate != null;
@@ -514,6 +520,8 @@ export const applyJudgement = internalMutation({
     fromCache: v.boolean(),
     /** Skip writing weak timeout/fallback results into the global cache. */
     cacheResult: v.optional(v.boolean()),
+    /** Personal-history narration: skip shared judgements cache entirely. */
+    memoryAware: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     return await applyJudgementCore(ctx, {
@@ -523,6 +531,7 @@ export const applyJudgement = internalMutation({
       narration: args.narration,
       fromCache: args.fromCache,
       cacheResult: args.cacheResult,
+      memoryAware: args.memoryAware === true,
     });
   },
 });
