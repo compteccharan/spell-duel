@@ -6,8 +6,6 @@ SFX are original and made by synthesis: oscillators, generated noise, filters, e
 
 **Background music** (`src/audio/music.ts`) plays two CC0 loops from `public/music/` (served lazily, not bundled). See root `README.md` credits.
 
-The old synthesized ambient drone (`startAmbient` / pink-noise wind bed) was removed in session 8; it is no longer in the app bundle. The offline renderer no longer emits `ambient_loop`.
-
 Offline renderer: `audio/gen_audio.py` (numpy + ffmpeg; falls back to pure Python if numpy is missing) can write WAV/OGG/MP3 for tooling or archival use. The game does not ship rendered SFX files.
 
 ## Files in this repo
@@ -15,7 +13,7 @@ Offline renderer: `audio/gen_audio.py` (numpy + ffmpeg; falls back to pure Pytho
 | Path | What |
 |---|---|
 | `src/audio/sfx.ts` | Live Web Audio TypeScript source (zero runtime deps beyond the browser) |
-| `src/audio/music.ts` | HTMLAudioElement bed music (OGG + MP3 fallback under `/music/`) |
+| `src/audio/music.ts` | Bed music via HTMLAudioElement + Web Audio GainNode (OGG + MP3 under `/music/`) |
 | `public/music/` | CC0 loop files (Vampire's Piano, Catmint) |
 | `audio/gen_audio.py` | Offline SFX renderer |
 
@@ -60,7 +58,7 @@ import { useMusicTrack, type MusicTrack } from "./audio/music";
 | `match` | `vampires-piano-loop.{ogg,mp3}` | Practice, AI duel, live room |
 | `lobby` | `catmint-loop.{ogg,mp3}` | Lobby, profile, callback, other |
 
-OGG preferred (gapless); MP3 when `canPlayType` says OGG is unavailable. ~1 s crossfade; volume ~0.3× master under SFX; starts after first gesture.
+OGG preferred (gapless); MP3 when `canPlayType` says OGG is unavailable. ~1 s GainNode crossfade; level ~0.3× master under SFX; mute via `el.muted`/pause on both slots; starts after activation gesture (`unlockMusicFromGesture`).
 
 ## Integration notes (duel flow)
 

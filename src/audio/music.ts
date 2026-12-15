@@ -7,10 +7,21 @@
  *
  * Prefer OGG (gapless loop); MP3 only when the browser cannot play OGG.
  * Starts after the first user gesture; never throws on play() rejection.
+ *
+ * Volume / crossfade use a Web Audio GainNode per element (HTMLMediaElement.volume
+ * is unreliable on iOS Safari). Mute uses el.muted (+ pause) on every slot so a
+ * mid-fade cannot restore audible output. If createMediaElementSource fails
+ * (e.g. CORS), mute/pause still work; attenuation falls back to el.volume where writable.
+ *
+ * Live-test hooks (keep): each bed has data-testid={`music-${track}`}; window.__spellDuelMusic
+ * exposes { current() } for the active track. unlockMusicFromGesture() is the shared
+ * App / MuteToggle entry — call it from activation events (pointerup, touchend, click, keydown)
+ * and retry until it returns true.
  */
 
 import { useEffect } from "react";
 import {
+  getAudioContext,
   getVolume,
   isMuted,
   subscribeAudioSettings,
@@ -50,28 +61,73 @@ function srcFor(track: MusicTrack): string {
   return prefersOgg() ? files.ogg : files.mp3;
 }
 
-function targetVolume(): number {
+function targetGain(): number {
   if (isMuted()) return 0;
   return getVolume() * MUSIC_GAIN;
 }
 
 type Slot = {
-  track: MusicTrack;
   el: HTMLAudioElement;
+  gain: GainNode | null;
+  source: MediaElementAudioSourceNode | null;
 };
 
 let slots: Partial<Record<MusicTrack, Slot>> = {};
 let desired: MusicTrack | null = null;
 let current: MusicTrack | null = null;
+/** User has performed an activation gesture; play attempts are allowed. */
 let unlocked = false;
-let gestureHooked = false;
+/** At least one play() has resolved (or mute deferred unlock). */
+let playbackOk = false;
 let fadeRaf = 0;
-let settingsUnsub: (() => void) | null = null;
 let ready = false;
+let settingsHooked = false;
 
-function ensureElement(track: MusicTrack): HTMLAudioElement {
+function setSlotGain(slot: Slot, level: number): void {
+  if (slot.gain) {
+    slot.gain.gain.value = level;
+    return;
+  }
+  try {
+    slot.el.volume = level;
+  } catch {
+    /* iOS may treat volume as read-only */
+  }
+}
+
+function getSlotGain(slot: Slot): number {
+  if (slot.gain) return slot.gain.gain.value;
+  return slot.el.volume;
+}
+
+function tryRoute(slot: Slot): void {
+  if (slot.source) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const source = ctx.createMediaElementSource(slot.el);
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    slot.source = source;
+    slot.gain = gain;
+    try {
+      slot.el.volume = 1;
+    } catch {
+      /* ignore */
+    }
+  } catch {
+    /* CORS / already connected — mute/pause fallback only */
+  }
+}
+
+function ensureSlot(track: MusicTrack): Slot {
   const existing = slots[track];
-  if (existing) return existing.el;
+  if (existing) {
+    tryRoute(existing);
+    return existing;
+  }
 
   const el = document.createElement("audio");
   el.loop = true;
@@ -80,11 +136,14 @@ function ensureElement(track: MusicTrack): HTMLAudioElement {
   el.setAttribute("data-track", track);
   el.setAttribute("aria-hidden", "true");
   el.style.display = "none";
-  el.volume = 0;
+  el.volume = 1;
   el.src = srcFor(track);
   document.body.appendChild(el);
-  slots[track] = { track, el };
-  return el;
+
+  const slot: Slot = { el, gain: null, source: null };
+  slots[track] = slot;
+  tryRoute(slot);
+  return slot;
 }
 
 function cancelFade(): void {
@@ -94,62 +153,85 @@ function cancelFade(): void {
   }
 }
 
-function applyVolumesInstant(): void {
-  const vol = targetVolume();
+function applyMuteToAllSlots(): void {
+  const muted = isMuted();
+  const vol = targetGain();
   for (const track of Object.keys(slots) as MusicTrack[]) {
     const slot = slots[track];
     if (!slot) continue;
-    slot.el.volume = track === current ? vol : 0;
+    slot.el.muted = muted;
+    setSlotGain(slot, track === current && !muted ? vol : 0);
+    if (muted) {
+      slot.el.pause();
+    }
   }
 }
 
-function safePlay(el: HTMLAudioElement): void {
-  const p = el.play();
-  if (p && typeof p.catch === "function") {
-    p.catch(() => {
-      /* autoplay block or interrupt — ignore */
-    });
+function safePlay(slot: Slot): Promise<boolean> {
+  if (isMuted()) {
+    slot.el.muted = true;
+    return Promise.resolve(false);
   }
+  slot.el.muted = false;
+  const p = slot.el.play();
+  if (p && typeof p.then === "function") {
+    return p.then(
+      () => true,
+      () => false,
+    );
+  }
+  return Promise.resolve(!slot.el.paused);
 }
 
 function crossfadeTo(next: MusicTrack): void {
   if (!hasWindow()) return;
   cancelFade();
 
-  const nextEl = ensureElement(next);
+  const nextSlot = ensureSlot(next);
   const prev = current;
-  const prevEl = prev && prev !== next ? slots[prev]?.el : null;
+  const prevSlot = prev && prev !== next ? slots[prev] : null;
 
-  const startVol = targetVolume();
-  const fromVol = prevEl ? prevEl.volume : 0;
-  nextEl.volume = 0;
-  if (startVol > 0 || !isMuted()) {
-    safePlay(nextEl);
+  const endVol = targetGain();
+  const fromVol = prevSlot ? getSlotGain(prevSlot) : 0;
+  setSlotGain(nextSlot, 0);
+
+  if (!isMuted()) {
+    void safePlay(nextSlot).then((ok) => {
+      if (ok) playbackOk = true;
+    });
   }
 
   current = next;
   publishTestApi();
 
   if (prev === next) {
-    nextEl.volume = startVol;
+    setSlotGain(nextSlot, endVol);
+    applyMuteToAllSlots();
     return;
   }
 
   const t0 = performance.now();
   const step = (now: number) => {
     const t = Math.min(1, (now - t0) / CROSSFADE_MS);
-    const vol = targetVolume();
-    nextEl.volume = vol * t;
-    if (prevEl) prevEl.volume = fromVol * (1 - t);
+    const vol = targetGain();
+    // While muted, keep both gains at 0 — never restore outgoing level from fromVol.
+    if (isMuted()) {
+      setSlotGain(nextSlot, 0);
+      if (prevSlot) setSlotGain(prevSlot, 0);
+    } else {
+      setSlotGain(nextSlot, vol * t);
+      if (prevSlot) setSlotGain(prevSlot, fromVol * (1 - t));
+    }
     if (t < 1) {
       fadeRaf = requestAnimationFrame(step);
     } else {
       fadeRaf = 0;
-      nextEl.volume = vol;
-      if (prevEl && prev && prev !== next) {
-        prevEl.volume = 0;
-        prevEl.pause();
+      setSlotGain(nextSlot, vol);
+      if (prevSlot && prev && prev !== next) {
+        setSlotGain(prevSlot, 0);
+        prevSlot.el.pause();
       }
+      applyMuteToAllSlots();
     }
   };
   fadeRaf = requestAnimationFrame(step);
@@ -159,13 +241,22 @@ function syncPlayback(): void {
   if (!ready || !hasWindow() || !desired) return;
   if (!unlocked) return;
 
+  applyMuteToAllSlots();
+
+  if (isMuted()) {
+    playbackOk = true;
+    return;
+  }
+
   if (current === desired) {
-    const el = ensureElement(desired);
-    const vol = targetVolume();
-    el.volume = vol;
-    if (vol > 0 && el.paused) safePlay(el);
-    else if (vol === 0) {
-      /* keep element; muted volume is 0 */
+    const slot = ensureSlot(desired);
+    setSlotGain(slot, targetGain());
+    if (slot.el.paused) {
+      void safePlay(slot).then((ok) => {
+        if (ok) playbackOk = true;
+      });
+    } else {
+      playbackOk = true;
     }
     return;
   }
@@ -173,37 +264,34 @@ function syncPlayback(): void {
   crossfadeTo(desired);
 }
 
-function onUnlock(): void {
+/**
+ * Shared gesture unlock (App + MuteToggle). Use activation-triggering events
+ * (pointerup, touchend, click, keydown) and call until this returns true.
+ */
+export function unlockMusicFromGesture(): boolean {
+  ensureReady();
   unlocked = true;
   unlockAudio();
+  for (const track of Object.keys(slots) as MusicTrack[]) {
+    const slot = slots[track];
+    if (slot) tryRoute(slot);
+  }
   syncPlayback();
-}
-
-function hookGesture(): void {
-  if (gestureHooked || !hasWindow()) return;
-  gestureHooked = true;
-  const once = () => {
-    onUnlock();
-  };
-  window.addEventListener("pointerdown", once, { once: true });
-  window.addEventListener("keydown", once, { once: true });
+  return playbackOk;
 }
 
 function ensureReady(): void {
   if (ready || !hasWindow()) return;
   ready = true;
-  hookGesture();
-  if (!settingsUnsub) {
-    settingsUnsub = subscribeAudioSettings(() => {
-      if (!current) {
-        applyVolumesInstant();
+  if (!settingsHooked) {
+    settingsHooked = true;
+    subscribeAudioSettings(() => {
+      cancelFade();
+      if (!unlocked) {
+        applyMuteToAllSlots();
         return;
       }
-      const el = slots[current]?.el;
-      if (!el) return;
-      const vol = targetVolume();
-      el.volume = vol;
-      if (vol > 0 && el.paused && unlocked) safePlay(el);
+      syncPlayback();
     });
   }
   publishTestApi();
@@ -221,10 +309,6 @@ export function setMusicTrack(track: MusicTrack): void {
   ensureReady();
   desired = track;
   syncPlayback();
-}
-
-export function getMusicTrack(): MusicTrack | null {
-  return current;
 }
 
 /** Drive background music from App/screen level. */

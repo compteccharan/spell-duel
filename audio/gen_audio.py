@@ -595,9 +595,6 @@ def _():
     burst(b, 0, 0.01, 4000, 2, 0.12)
     return b
 
-# ambient_loop removed (session 8): the app uses CC0 file loops in public/music/
-# instead of the synthesized pink-noise wind bed. Do not re-add to SOUNDS.
-
 # loudness targets (RMS dBFS). Short percussive sounds are judged by peak instead.
 for _n in list(SOUNDS):
     LOUDNESS[_n] = -23.0
@@ -662,12 +659,10 @@ def main():
         if have_ffmpeg:
             ogg = os.path.join(args.out, "ogg", name + ".ogg")
             mp3 = os.path.join(args.out, "mp3", name + ".mp3")
-            q = "4"
             src = os.path.join(args.out, "ogg", name + ".src.wav")
             write_wav(src, L, R)
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libvorbis", "-q:a", q, ogg], check=True)
-            br = "96k"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libmp3lame", "-b:a", br, mp3], check=True)
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libvorbis", "-q:a", "4", ogg], check=True)
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libmp3lame", "-b:a", "96k", mp3], check=True)
             os.remove(src)
             line += f"  ogg {os.path.getsize(ogg)//1024:4d} KB  mp3 {os.path.getsize(mp3)//1024:4d} KB"
         print(line, flush=True)

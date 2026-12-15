@@ -842,6 +842,11 @@ export function unlockAudio(): void {
   getEngine();
 }
 
+/** Shared AudioContext for music MediaElementSource routing (null until unlocked / unavailable). */
+export function getAudioContext(): AudioContext | null {
+  return getEngine()?.ctx ?? null;
+}
+
 export function playCast(element: Element | string): void {
   run((e) => CASTS[normElement(element)](e));
 }
