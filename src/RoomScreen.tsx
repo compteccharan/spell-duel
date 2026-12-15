@@ -16,11 +16,10 @@ import ArenaScene from "./components/ArenaScene";
 import RuneCircle from "./components/RuneCircle";
 import ImpactFx from "./components/ImpactFx";
 import AnnouncerReveal from "./components/AnnouncerReveal";
+import AuthBar from "./components/AuthBar";
 import MuteToggle from "./components/MuteToggle";
 import {
   ElementSigil,
-  TierFrame,
-  type SpellElement,
   type SpellTier,
   type SpriteState,
 } from "./assets-slots";
@@ -43,6 +42,7 @@ type Props = {
   code: string;
   displayName: string;
   onLeave: () => void;
+  onProfile?: () => void;
 };
 
 function roomLink(code: string): string {
@@ -51,7 +51,12 @@ function roomLink(code: string): string {
   return url.toString();
 }
 
-export default function RoomScreen({ code, displayName, onLeave }: Props) {
+export default function RoomScreen({
+  code,
+  displayName,
+  onLeave,
+  onProfile,
+}: Props) {
   const [guestId] = useState(() => getGuestId());
   const room = useQuery(api.rooms.getRoom, { code, guestId });
   const joinRoom = useMutation(api.rooms.joinRoom);
@@ -440,6 +445,7 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         <header className="duel-header">
           <p className="brand">Spell Duel</p>
           <p className="tagline">Waiting for a challenger…</p>
+          <AuthBar onProfile={onProfile} pendingRoomCode={code} />
         </header>
         <div className="lobby-panel">
           <p className="room-code-display">{room.code}</p>
@@ -516,7 +522,6 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
 
   const myStats = iAmHost ? room.stats?.player1 : room.stats?.player2;
   const foeStats = iAmHost ? room.stats?.player2 : room.stats?.player1;
-  const castElements = (room.lastCast?.elements ?? []) as SpellElement[];
   const castElement = room.lastCast
     ? resolveCastElement(room.lastCast.elements, room.lastCast.text)
     : null;
@@ -556,6 +561,10 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
           paused={pending}
           turnMs={room.turnMs}
         />
+        <AuthBar
+          onProfile={onProfile}
+          pendingRoomCode={code}
+        />
         <div className="lobby-actions header-actions">
           <button type="button" className="ghost-btn" onClick={onCopyLink}>
             Copy link
@@ -571,7 +580,8 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
         ) : null}
       </header>
 
-      <div className="arena-row">
+      <div className="arena-layout">
+        <div className="arena-row">
         {myStats ? (
           <StatsPanel
             label={iAmHost ? hostName : foeName}
@@ -643,24 +653,19 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
             side="opponent"
           />
         ) : null}
+        </div>
       </div>
 
       {room.lastCast ? (
         <div className="last-cast-block" data-testid="last-cast">
-          <div className="last-cast-meta">
+          <p className="last-cast last-cast--compact" role="status">
             {room.lastCast.tier ? (
-              <TierFrame tier={room.lastCast.tier as SpellTier} small />
+              <span
+                className={`sd-gem sd-gem--${room.lastCast.tier}`}
+                aria-label={room.lastCast.tier}
+                title={room.lastCast.tier}
+              />
             ) : null}
-            {(castElements.length
-              ? castElements
-              : castElement
-                ? [castElement]
-                : []
-            ).map((el) => (
-              <ElementSigil key={el} element={el} medal />
-            ))}
-          </div>
-          <p className="last-cast" role="status">
             {castElement ? (
               <ElementSigil
                 element={castElement}

@@ -13,6 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@convex-dev/workos": "^0.0.3",
     "@google/genai": "^3.9.0",
     "@mastra/core": "^1.89.0",
     "@sentry/react": "^11.27.0",

@@ -8,16 +8,45 @@ const spellStatusValidator = v.union(
   v.literal("fizzled"),
 );
 
+const endReasonValidator = v.union(
+  v.literal("ko"),
+  v.literal("forfeit"),
+  v.literal("abandoned"),
+);
+
 export default defineSchema({
   players: defineTable({
     displayName: v.string(),
     isGuest: v.boolean(),
     workosUserId: v.optional(v.string()),
     guestId: v.optional(v.string()),
+    /** Element sigil choice (one of 10 elements). */
+    avatar: v.optional(v.string()),
+    /** Lowercased display name for uniqueness checks. */
+    nameLower: v.optional(v.string()),
     createdAt: v.number(),
+    updatedAt: v.optional(v.number()),
+    /** Guest ids already merged into this account (idempotent merge). */
+    mergedGuestIds: v.optional(v.array(v.string())),
+    // Career stats (updated once per finished duel via statsAppliedAt).
+    wins: v.optional(v.number()),
+    losses: v.optional(v.number()),
+    matchesPlayed: v.optional(v.number()),
+    /** Room + practice damage dealt. */
+    totalDamage: v.optional(v.number()),
+    /** Practice casts only (wins/losses stay room-only). */
+    practiceCasts: v.optional(v.number()),
+    bestSpellText: v.optional(v.string()),
+    bestSpellTier: v.optional(tierValidator),
+    bestSpellDamage: v.optional(v.number()),
+    currentWinStreak: v.optional(v.number()),
+    bestWinStreak: v.optional(v.number()),
+    /** element → cast count for favorite element. */
+    elementCounts: v.optional(v.record(v.string(), v.number())),
   })
     .index("by_workosUserId", ["workosUserId"])
-    .index("by_guestId", ["guestId"]),
+    .index("by_guestId", ["guestId"])
+    .index("by_nameLower", ["nameLower"]),
 
   rooms: defineTable({
     code: v.string(),
@@ -60,11 +89,11 @@ export default defineSchema({
     firstPlayerId: v.optional(v.id("players")),
     winnerId: v.optional(v.id("players")),
     // Optional so pre-existing finished rows remain valid.
-    endReason: v.optional(
-      v.union(v.literal("ko"), v.literal("forfeit"), v.literal("abandoned")),
-    ),
+    endReason: v.optional(endReasonValidator),
     startedAt: v.number(),
     endedAt: v.optional(v.number()),
+    /** Set when career stats have been applied (idempotent finish). */
+    statsAppliedAt: v.optional(v.number()),
   })
     .index("by_roomId", ["roomId"])
     .index("by_status", ["status"]),
@@ -82,8 +111,10 @@ export default defineSchema({
     narration: v.optional(v.string()),
     /** Display name for practice casts (no players row). */
     casterName: v.optional(v.string()),
-    /** Guest id for LLM rate-limit buckets (practice + rooms). */
+    /** Guest id or WorkOS subject for LLM rate-limit buckets. */
     guestId: v.optional(v.string()),
+    /** Explicit rate-limit key (subject or guest); preferred over guestId. */
+    rateLimitKey: v.optional(v.string()),
     multiplier: v.optional(v.number()),
     elements: v.optional(v.array(v.string())),
     /** Time from turn start (or previous apply) to this cast, ms. */
@@ -95,7 +126,8 @@ export default defineSchema({
   })
     .index("by_player", ["player"])
     .index("by_duelId", ["duelId"])
-    .index("by_duelId_and_playerId", ["duelId", "playerId"]),
+    .index("by_duelId_and_playerId", ["duelId", "playerId"])
+    .index("by_playerId", ["playerId"]),
 
   judgements: defineTable({
     normalizedKey: v.string(),
@@ -108,10 +140,27 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_normalizedKey", ["normalizedKey"]),
 
-  /** Fixed-window rate limits for LLM judge calls (guest + global). */
+  /** Fixed-window rate limits for LLM judge calls (identity + global). */
   rateLimits: defineTable({
     key: v.string(),
     windowStart: v.number(),
     count: v.number(),
   }).index("by_key", ["key"]),
+
+  /** Per-player match log for profile (last 10 queried by endedAt). */
+  matchHistory: defineTable({
+    playerId: v.id("players"),
+    duelId: v.id("duels"),
+    opponentName: v.string(),
+    result: v.union(
+      v.literal("win"),
+      v.literal("loss"),
+      v.literal("draw"),
+    ),
+    endReason: endReasonValidator,
+    bestCastText: v.optional(v.string()),
+    bestCastTier: v.optional(tierValidator),
+    bestCastDamage: v.optional(v.number()),
+    endedAt: v.number(),
+  }).index("by_playerId_and_endedAt", ["playerId", "endedAt"]),
 });

@@ -1,7 +1,18 @@
+import {
+  randomGuestWizardName,
+  sanitizeDisplayName,
+} from "../../convex/lib/names";
+
 const GUEST_ID_KEY = "spellDuel.guestId";
 const DISPLAY_NAME_KEY = "spellDuel.displayName";
+const PENDING_ROOM_KEY = "spellDuel.pendingRoom";
 
 export const DEFAULT_DISPLAY_NAME = "Wizard";
+
+/** Client-side sanitize (mirrors server rules; server re-validates). */
+export function sanitizeClientName(raw: string): string {
+  return sanitizeDisplayName(raw) ?? raw.replace(/\s+/g, " ").trim().slice(0, 24);
+}
 
 /** Stable browser guest id for this device (localStorage). */
 export function getGuestId(): string {
@@ -12,16 +23,21 @@ export function getGuestId(): string {
   return id;
 }
 
-/** Load the saved display name, or the default Wizard. */
+/**
+ * Load the saved display name, or generate a fun guest wizard name
+ * like "Ember Whisper #42" (persisted so it stays stable).
+ */
 export function getDisplayName(): string {
   const existing = localStorage.getItem(DISPLAY_NAME_KEY);
-  if (existing && existing.trim()) return existing.trim().slice(0, 40);
-  return DEFAULT_DISPLAY_NAME;
+  if (existing && existing.trim()) return existing.trim().slice(0, 24);
+  const generated = randomGuestWizardName();
+  localStorage.setItem(DISPLAY_NAME_KEY, generated);
+  return generated;
 }
 
 /** Persist the chosen display name for auto-rejoin. */
 export function saveDisplayName(name: string): void {
-  const trimmed = name.trim().slice(0, 40) || DEFAULT_DISPLAY_NAME;
+  const trimmed = name.trim().slice(0, 24) || getDisplayName();
   localStorage.setItem(DISPLAY_NAME_KEY, trimmed);
 }
 
@@ -33,4 +49,26 @@ export function newMatchId(): string {
 /** Player key scoped per guest and match for by_player history. */
 export function playerKey(guestId: string, matchId: string): string {
   return `${guestId}:${matchId}`;
+}
+
+/** Remember a lobby room code across the AuthKit redirect. */
+export function savePendingRoom(code: string | null): void {
+  if (!code) {
+    sessionStorage.removeItem(PENDING_ROOM_KEY);
+    return;
+  }
+  sessionStorage.setItem(PENDING_ROOM_KEY, code.trim().toUpperCase());
+}
+
+export function takePendingRoom(): string | null {
+  const code = sessionStorage.getItem(PENDING_ROOM_KEY);
+  sessionStorage.removeItem(PENDING_ROOM_KEY);
+  if (!code) return null;
+  return code.trim().toUpperCase();
+}
+
+export function peekPendingRoom(): string | null {
+  const code = sessionStorage.getItem(PENDING_ROOM_KEY);
+  if (!code) return null;
+  return code.trim().toUpperCase();
 }

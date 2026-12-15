@@ -160,9 +160,20 @@ function wholeWordPresent(text: string, needle: string): boolean {
   ).test(text);
 }
 
+/** Full name + unsuffixed stem ("Name #03" / legacy "Name#03"). */
+function nameMatchVariants(displayName: string): string[] {
+  const trimmed = displayName.trim();
+  if (!trimmed) return [];
+  const out = [trimmed];
+  const stem = trimmed.replace(/ ?#\d{2}$/, "").trimEnd();
+  if (stem && stem !== trimmed) out.push(stem);
+  return out;
+}
+
 /**
- * Cache form: keep {caster} if present; otherwise replace only whole-word,
- * Unicode-aware, case-sensitive occurrences of the exact caster name.
+ * Cache form: keep {caster} if present; otherwise replace whole-word
+ * Unicode-aware, case-sensitive occurrences of the caster name and its
+ * unsuffixed stem (so "CacheHost #03" still scrubs "CacheHost").
  */
 export function narrationTemplateFromLine(
   narration: string,
@@ -170,7 +181,11 @@ export function narrationTemplateFromLine(
 ): string {
   if (!casterName) return narration;
   if (narration.includes(CASTER_TOKEN)) return narration;
-  return wholeWordReplace(narration, casterName, CASTER_TOKEN);
+  let line = narration;
+  for (const variant of nameMatchVariants(casterName)) {
+    line = wholeWordReplace(line, variant, CASTER_TOKEN);
+  }
+  return line;
 }
 
 /**
@@ -189,8 +204,8 @@ export function ensureCasterPlaceholder(
 }
 
 /**
- * Cache form: replace whole-word opponent name and the Practice literal
- * "the Dummy" with {opponent}.
+ * Cache form: replace whole-word opponent name (and unsuffixed stem) and the
+ * Practice literal "the Dummy" with {opponent}.
  */
 export function narrationTemplateFromOpponentLine(
   narration: string,
@@ -198,7 +213,9 @@ export function narrationTemplateFromOpponentLine(
 ): string {
   let line = narration;
   if (opponentName && opponentName !== DEFAULT_OPPONENT_NAME) {
-    line = wholeWordReplace(line, opponentName, OPPONENT_TOKEN);
+    for (const variant of nameMatchVariants(opponentName)) {
+      line = wholeWordReplace(line, variant, OPPONENT_TOKEN);
+    }
   }
   line = line.replace(/\bthe Dummy\b/gi, OPPONENT_TOKEN);
   return line;
@@ -218,13 +235,13 @@ export function hasUnmappedNameLeftover(
   casterName: string,
   opponentName: string,
 ): boolean {
-  if (wholeWordPresent(template, casterName)) return true;
-  if (
-    opponentName &&
-    opponentName !== DEFAULT_OPPONENT_NAME &&
-    wholeWordPresent(template, opponentName)
-  ) {
-    return true;
+  for (const variant of nameMatchVariants(casterName)) {
+    if (wholeWordPresent(template, variant)) return true;
+  }
+  if (opponentName && opponentName !== DEFAULT_OPPONENT_NAME) {
+    for (const variant of nameMatchVariants(opponentName)) {
+      if (wholeWordPresent(template, variant)) return true;
+    }
   }
   if (/\bthe Dummy\b/i.test(template)) return true;
   return false;

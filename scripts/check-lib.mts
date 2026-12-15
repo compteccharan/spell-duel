@@ -177,6 +177,22 @@ import {
     "AttackerName",
   );
   assert.equal(scrubbed, `a bolt hit ${OPPONENT_TOKEN} hard`);
+
+  // Suffixed stored names must still scrub the unsuffixed stem from narration.
+  const suffixed = toCacheNarrationTemplate(
+    "CacheHost blasted AttackerName with a spark",
+    "CacheHost #03",
+    "AttackerName #07",
+  );
+  assert.ok(suffixed, "suffixed names must still yield a cache template");
+  assert.ok(
+    suffixed!.includes(OPPONENT_TOKEN) && suffixed!.includes("{caster}"),
+    `suffixed scrub failed: ${suffixed}`,
+  );
+  assert.ok(
+    !suffixed!.includes("AttackerName") && !suffixed!.includes("CacheHost"),
+    `suffixed scrub leaked a name: ${suffixed}`,
+  );
 }
 
 console.log("check-lib: ok");

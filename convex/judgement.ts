@@ -33,6 +33,10 @@ import {
   hpField,
   opponentId,
 } from "./lib/duel";
+import {
+  applyDuelStatsOnce,
+  applyPracticeSpellStats,
+} from "./lib/stats";
 
 const RATE_WINDOW_MS = 60_000;
 const GUEST_LLM_PER_MIN = 12;
@@ -86,6 +90,7 @@ async function abandonDuel(ctx: MutationCtx, duel: Doc<"duels">) {
   await ctx.db.patch(duel.roomId, {
     status: "closed",
   });
+  await applyDuelStatsOnce(ctx, duel._id);
 }
 
 /** Load spell + context for the judge action (cache key, name, base). */
@@ -97,11 +102,17 @@ export const getCastContext = internalQuery({
 
     let casterName = spell.casterName?.trim() || "Wizard";
     let guestId = spell.guestId ?? null;
+    let rateLimitKey = spell.rateLimitKey ?? null;
     if (spell.playerId) {
       const player = await ctx.db.get(spell.playerId);
       if (player) {
         casterName = player.displayName;
         guestId = guestId ?? player.guestId ?? null;
+        rateLimitKey =
+          rateLimitKey ??
+          player.workosUserId ??
+          player.guestId ??
+          null;
       }
     }
 
@@ -129,6 +140,8 @@ export const getCastContext = internalQuery({
       casterName,
       opponentName,
       guestId,
+      /** Prefer WorkOS subject, else guestId, for LLM budget buckets. */
+      rateLimitKey: rateLimitKey ?? guestId,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
       duelId: spell.duelId ?? null,
@@ -260,24 +273,27 @@ async function bumpRateWindow(
 }
 
 /**
- * Fixed-window LLM budget: guest ≤12/min and global ≤120/min.
+ * Fixed-window LLM budget: identity ≤12/min and global ≤120/min.
+ * Key is WorkOS subject when signed in, else guestId (plus global bucket).
  * Returns allowLlm=false when exceeded (caller uses local fallback).
  */
 export const consumeLlmBudget = internalMutation({
   args: {
     guestId: v.optional(v.string()),
+    rateLimitKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
-    const guestKey = args.guestId?.trim();
-    if (guestKey) {
-      const guestOk = await bumpRateWindow(
+    const identityKey =
+      args.rateLimitKey?.trim() || args.guestId?.trim() || null;
+    if (identityKey) {
+      const ok = await bumpRateWindow(
         ctx,
-        `guest:${guestKey}`,
+        `id:${identityKey}`,
         GUEST_LLM_PER_MIN,
         now,
       );
-      if (!guestOk) return { allowLlm: false as const };
+      if (!ok) return { allowLlm: false as const };
     }
     const globalOk = await bumpRateWindow(
       ctx,
@@ -380,7 +396,20 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     elements: spell.elements ?? elementsForSpell(spell.text),
   });
 
-  if (!spell.duelId || !spell.playerId) {
+  // Practice: bump damage/best-spell stats (not wins/losses).
+  if (!spell.duelId) {
+    const refreshed = await ctx.db.get(spell._id);
+    if (refreshed) await applyPracticeSpellStats(ctx, refreshed);
+    return {
+      ok: true as const,
+      damage,
+      tier,
+      narration,
+      fromCache: args.fromCache,
+    };
+  }
+
+  if (!spell.playerId) {
     return {
       ok: true as const,
       damage,
@@ -438,6 +467,7 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     patch.endedAt = now;
     patch.turnDeadline = undefined;
     await ctx.db.patch(duel._id, patch);
+    await applyDuelStatsOnce(ctx, duel._id);
   } else {
     await ctx.db.patch(duel._id, patch);
     await scheduleTurnDeadline(ctx, duel._id, nextCounter);
