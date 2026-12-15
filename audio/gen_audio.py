@@ -595,75 +595,8 @@ def _():
     burst(b, 0, 0.01, 4000, 2, 0.12)
     return b
 
-@sound("ambient_loop", 0.6, 0.35)
-def _():
-    """16 s loop. Drones use frequencies quantized to whole cycles per loop so the seam is seamless."""
-    T = 16.0
-    n = int(T * SR)
-    # render 3 copies back to back and keep the middle one, so filter/reverb state
-    # at the loop start is the steady state carried over from the previous copy
-    reps = 3
-    N = n * reps
-    b = [zeros(N), zeros(N)]
-    q = lambda f: round(f * T) / T  # whole cycles in the loop
-    raw = [zeros(N), zeros(N)]
-    drone = [(midi(38), -7, "sawtooth"), (midi(38), 6, "sawtooth"), (midi(45), 0, "triangle"),
-             (midi(50), -4, "sine"), (midi(53), 5, "sine")]
-    t = tvec(N)
-    for i, (f, det, kind) in enumerate(drone):
-        f = q(f * 2 ** (det / 1200))
-        base = 0.08 if i < 2 else 0.2  # quieter sub for laptop speakers
-        rate = round((0.031 + i * 0.017) * T) / T
-        o = osc(N, f, kind=kind)
-        for j in range(N):
-            lfo = 1 + 0.4 * math.sin(2 * math.pi * rate * t[j] + i)
-            raw[0][j] += o[j] * base * lfo
-            raw[1][j] += o[j] * base * lfo
-    # lowpass ~900 Hz so mid content survives (live version moves slowly)
-    for ch in range(2):
-        f = biquad(raw[ch], "lowpass", 900, None, 0.9)
-        for j in range(N):
-            b[ch][j] += f[j]
-    # mid/high shimmer pad (500–4000 Hz)
-    shimmer = [(midi(69), -4, "sine"), (midi(72), 5, "triangle"),
-               (midi(76), -3, "sine"), (midi(81), 4, "sine")]
-    sh_raw = [zeros(N), zeros(N)]
-    for i, (f, det, kind) in enumerate(shimmer):
-        f = q(f * 2 ** (det / 1200))
-        rate = round((0.047 + i * 0.021) * T) / T
-        o = osc(N, f, kind=kind)
-        for j in range(N):
-            lfo = 1 + 0.5 * math.sin(2 * math.pi * rate * t[j] + i)
-            sh_raw[0][j] += o[j] * 0.07 * lfo
-            sh_raw[1][j] += o[j] * 0.07 * lfo
-    for ch in range(2):
-        f = biquad(sh_raw[ch], "bandpass", 1400, None, 0.55)
-        for j in range(N):
-            b[ch][j] += f[j] * 0.11
-    # wind bed: loop the noise by crossfading the end into the start
-    w = pink(n)
-    wl = list(w) * reps if not HAVE_NUMPY else np.tile(w, reps)
-    # make the single-copy noise loopable with a 1 s crossfade
-    xf = SR
-    w2 = pink(n + xf)
-    base = list(w2[:n])
-    for j in range(xf):
-        a = j / xf
-        base[j] = base[j] * a + w2[n + j] * (1 - a)
-    wl = biquad(base * reps, "bandpass", 1100, None, 0.7)
-    wr = round(0.041 * T) / T
-    for j in range(N):
-        g = 0.1 + 0.055 * math.sin(2 * math.pi * wr * t[j])
-        b[0][j] += wl[j] * g
-        b[1][j] += wl[j] * g
-    # sparse distant bells (higher register)
-    bells = [(2.0, 84), (5.5, 88), (9.0, 81), (12.5, 91)]
-    for r in range(reps):
-        for at, m in bells:
-            bell(b, r * T + at, midi(m), 3.2, 0.055, 0.55, pan=(-0.3 if m % 2 else 0.3))
-    for ch in range(2):
-        b[ch] = scale(b[ch], 0.14)
-    return b
+# ambient_loop removed (session 8): the app uses CC0 file loops in public/music/
+# instead of the synthesized pink-noise wind bed. Do not re-add to SOUNDS.
 
 # loudness targets (RMS dBFS). Short percussive sounds are judged by peak instead.
 for _n in list(SOUNDS):
@@ -672,7 +605,6 @@ for _n in ["tick", "ui_click"]:
     LOUDNESS[_n] = -27.0
 LOUDNESS["tick_urgent"] = -25.0
 LOUDNESS["tick_final"] = -24.0
-LOUDNESS["ambient_loop"] = -30.0
 
 # --------------------------------------------------------------------------
 
@@ -706,13 +638,7 @@ def render(name):
         L, R = dry
     L, R = master(L, R, 1.0)
     L, R = loudness_normalize(L, R, peak, rms_target=LOUDNESS.get(name, -24.0))
-    if name == "ambient_loop":
-        # keep the middle copy of the 3 rendered copies
-        loop_n = int(16.0 * SR)
-        L, R = L[loop_n:2 * loop_n], R[loop_n:2 * loop_n]
-        # gentle overall level for background use
-    else:
-        L, R = trim_tail(L, R)
+    L, R = trim_tail(L, R)
     return L, R
 
 def main():
@@ -736,13 +662,12 @@ def main():
         if have_ffmpeg:
             ogg = os.path.join(args.out, "ogg", name + ".ogg")
             mp3 = os.path.join(args.out, "mp3", name + ".mp3")
-            q = "-1" if name == "ambient_loop" else "4"
+            q = "4"
             src = os.path.join(args.out, "ogg", name + ".src.wav")
             write_wav(src, L, R)
-            extra = ["-ac", "1"] if name == "ambient_loop" else []
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libvorbis", "-q:a", q] + extra + [ogg], check=True)
-            br = "40k" if name == "ambient_loop" else "96k"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libmp3lame", "-b:a", br] + extra + [mp3], check=True)
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libvorbis", "-q:a", q, ogg], check=True)
+            br = "96k"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-c:a", "libmp3lame", "-b:a", br, mp3], check=True)
             os.remove(src)
             line += f"  ogg {os.path.getsize(ogg)//1024:4d} KB  mp3 {os.path.getsize(mp3)//1024:4d} KB"
         print(line, flush=True)

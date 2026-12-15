@@ -1,6 +1,6 @@
 /**
  * Shared arena presentation for RoomScreen and AiDuelScreen:
- * duel-id reset, cast FX sequence, result sounds, ambient.
+ * duel-id reset, cast FX sequence, result sounds.
  */
 import { useEffect, useRef, useState } from "react";
 import {
@@ -16,8 +16,6 @@ import {
   playDefeat,
   playFizzle,
   playVictory,
-  startAmbient,
-  stopAmbient,
 } from "../audio/sfx";
 import { CAST_SEQ, isEpicPlus, useCastSequence } from "./useCastSequence";
 
@@ -47,9 +45,9 @@ export type DuelPresentationRoom = {
 
 export function useDuelPresentation(
   room: DuelPresentationRoom | undefined,
-  opts?: { ambientWhileOpen?: boolean },
+  opts?: { waitForCastBaseline?: boolean },
 ) {
-  const ambientWhileOpen = opts?.ambientWhileOpen ?? false;
+  const waitForCastBaseline = opts?.waitForCastBaseline ?? false;
 
   const [casting, setCasting] = useState(false);
   const [floats, setFloats] = useState<FloatNum[]>([]);
@@ -65,7 +63,6 @@ export function useDuelPresentation(
 
   const castBaselineReady = useRef(false);
   const resultSoundRef = useRef(false);
-  const ambientOn = useRef(false);
   const lastDuelIdRef = useRef<string | null>(null);
   const { schedule, bumpEpoch, runCastSequence } = useCastSequence();
 
@@ -83,29 +80,6 @@ export function useDuelPresentation(
     setShake(false);
     setFlash(false);
   }
-
-  // Ambient: always-on (AI) or while room is open (PvP).
-  const roomOpen = Boolean(room && room.status !== "closed");
-  useEffect(() => {
-    const shouldRun = ambientWhileOpen ? roomOpen : true;
-    if (!shouldRun) {
-      if (ambientOn.current) {
-        stopAmbient();
-        ambientOn.current = false;
-      }
-      return;
-    }
-    if (!ambientOn.current) {
-      startAmbient();
-      ambientOn.current = true;
-    }
-    return () => {
-      if (ambientOn.current) {
-        stopAmbient();
-        ambientOn.current = false;
-      }
-    };
-  }, [ambientWhileOpen, roomOpen]);
 
   const duelId = room?.duel?.duelId ?? null;
   useEffect(() => {
@@ -200,7 +174,7 @@ export function useDuelPresentation(
 
   useEffect(() => {
     if (!room?.duel || room.duel.status !== "finished") return;
-    if (ambientWhileOpen && !castBaselineReady.current) return;
+    if (waitForCastBaseline && !castBaselineReady.current) return;
     if (resultSoundRef.current) return;
     const me = room.yourPlayerId;
     if (!me) return;
@@ -212,7 +186,7 @@ export function useDuelPresentation(
       playDefeat();
       setYouState("ko");
     }
-  }, [room, ambientWhileOpen]);
+  }, [room, waitForCastBaseline]);
 
   const me = room?.yourPlayerId ?? null;
   const lastTier = room?.lastCast?.tier as SpellTier | undefined;

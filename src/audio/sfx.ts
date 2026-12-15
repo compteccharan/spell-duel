@@ -61,6 +61,30 @@ const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 let settings: Settings = loadSettings();
 
+export type AudioSettings = Settings;
+
+type SettingsListener = (s: AudioSettings) => void;
+const settingsListeners = new Set<SettingsListener>();
+
+function notifySettings(): void {
+  const snapshot = { muted: settings.muted, volume: settings.volume };
+  for (const fn of settingsListeners) {
+    try {
+      fn(snapshot);
+    } catch {
+      /* never let a listener break audio */
+    }
+  }
+}
+
+/** Subscribe to mute/volume changes (music follows MuteToggle). */
+export function subscribeAudioSettings(fn: SettingsListener): () => void {
+  settingsListeners.add(fn);
+  return () => {
+    settingsListeners.delete(fn);
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------
@@ -385,7 +409,6 @@ const LEVEL: Record<string, number> = {
   reveal_common: 1.3, reveal_uncommon: 1.9, reveal_rare: 1.7, reveal_epic: 1.4, reveal_legendary: 1.3, reveal_mythic: 1.15,
   impact_common: 1.3, impact_uncommon: 1.2, impact_rare: 1.1, impact_epic: 1.1, impact_legendary: 1.05, impact_mythic: 1.0,
   tick: 1.5, tick_urgent: 1.3, tick_final: 1.15, fizzle: 1.4, victory: 1.15, defeat: 1.7, ui_click: 1.6,
-  ambient: 1.0,
 };
 
 /** A per-sound output node that goes to dry, and optionally to reverb. */
@@ -805,163 +828,6 @@ function uiClick(e: Engine): void {
 }
 
 // ---------------------------------------------------------------------------
-// Ambient
-// ---------------------------------------------------------------------------
-
-interface Ambient { stop: () => void; gain: GainNode }
-let ambient: Ambient | null = null;
-
-function startAmbientInternal(e: Engine): void {
-  if (ambient) return;
-  const ctx = e.ctx;
-  const t = ctx.currentTime;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.14, t + 4); // slow fade-in
-  g.connect(e.dry);
-  send(e, g, 0.55);
-
-  const nodes: Array<AudioScheduledSourceNode> = [];
-  const lp = ctx.createBiquadFilter();
-  lp.type = "lowpass";
-  // higher cutoff so laptop speakers hear mid/high content, not only sub mush
-  lp.frequency.value = 900;
-  lp.Q.value = 0.9;
-  lp.connect(g);
-
-  // D minor drone, detuned — quieter sub voices
-  const drone: Array<[number, number, OscillatorType]> = [
-    [midi(38), -7, "sawtooth"], [midi(38), 6, "sawtooth"],
-    [midi(45), 0, "triangle"], [midi(50), -4, "sine"], [midi(53), 5, "sine"],
-  ];
-  drone.forEach(([f, det, type], i) => {
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = f;
-    o.detune.value = det;
-    const og = ctx.createGain();
-    // sub saws quieter; mid voices carry more of the bed
-    og.gain.value = i < 2 ? 0.08 : 0.2;
-    const lfo = ctx.createOscillator();
-    lfo.frequency.value = 0.031 + i * 0.017;
-    const lg = ctx.createGain();
-    lg.gain.value = og.gain.value * 0.4;
-    lfo.connect(lg);
-    lg.connect(og.gain);
-    o.connect(og);
-    og.connect(lp);
-    o.start(t); lfo.start(t);
-    nodes.push(o, lfo);
-  });
-
-  // mid/high shimmer pad (500–4000 Hz) — airy harmonics for small speakers
-  const shimmerBus = ctx.createGain();
-  shimmerBus.gain.value = 0.11;
-  const shHp = ctx.createBiquadFilter();
-  shHp.type = "bandpass";
-  shHp.frequency.value = 1400;
-  shHp.Q.value = 0.55;
-  shimmerBus.connect(shHp);
-  shHp.connect(g);
-  const shimmerNotes: Array<[number, number, OscillatorType]> = [
-    [midi(69), -4, "sine"],
-    [midi(72), 5, "triangle"],
-    [midi(76), -3, "sine"],
-    [midi(81), 4, "sine"],
-  ];
-  shimmerNotes.forEach(([f, det, type], i) => {
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = f;
-    o.detune.value = det;
-    const og = ctx.createGain();
-    og.gain.value = 0.07;
-    const lfo = ctx.createOscillator();
-    lfo.frequency.value = 0.047 + i * 0.021;
-    const lg = ctx.createGain();
-    lg.gain.value = 0.035;
-    lfo.connect(lg);
-    lg.connect(og.gain);
-    o.connect(og);
-    og.connect(shimmerBus);
-    o.start(t); lfo.start(t);
-    nodes.push(o, lfo);
-  });
-  // soft high harmonic dust
-  const dust = ctx.createBufferSource();
-  dust.buffer = e.noisePink;
-  dust.loop = true;
-  const df = ctx.createBiquadFilter();
-  df.type = "bandpass";
-  df.frequency.value = 2800;
-  df.Q.value = 1.2;
-  const dg = ctx.createGain();
-  dg.gain.value = 0.035;
-  dust.connect(df); df.connect(dg); dg.connect(g);
-  dust.start(t);
-  nodes.push(dust);
-
-  // slow filter movement
-  const flfo = ctx.createOscillator();
-  flfo.frequency.value = 0.023;
-  const flg = ctx.createGain();
-  flg.gain.value = 220;
-  flfo.connect(flg);
-  flg.connect(lp.frequency);
-  flfo.start(t);
-  nodes.push(flfo);
-
-  // airy wind bed (higher band for laptop clarity)
-  const wind = ctx.createBufferSource();
-  wind.buffer = e.noisePink;
-  wind.loop = true;
-  const wf = ctx.createBiquadFilter();
-  wf.type = "bandpass";
-  wf.frequency.value = 1100;
-  wf.Q.value = 0.7;
-  const wg = ctx.createGain();
-  wg.gain.value = 0.1;
-  const wlfo = ctx.createOscillator();
-  wlfo.frequency.value = 0.041;
-  const wlg = ctx.createGain();
-  wlg.gain.value = 0.055;
-  wlfo.connect(wlg);
-  wlg.connect(wg.gain);
-  wind.connect(wf); wf.connect(wg); wg.connect(g);
-  wind.start(t); wlfo.start(t);
-  nodes.push(wind, wlfo);
-
-  // occasional distant bells — higher / more frequent so ambient isn't only bass
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const bells = [81, 84, 86, 88, 91, 93];
-  const scheduleBell = () => {
-    const wait = 4500 + Math.random() * 8000;
-    timer = setTimeout(() => {
-      if (!ambient) return;
-      const m = bells[Math.floor(Math.random() * bells.length)];
-      const bg = ctx.createGain();
-      bg.gain.value = 0.28;
-      bg.connect(g);
-      bell(e, bg, ctx.currentTime + 0.05, midi(m), 3.2, 0.2, 0.55);
-      scheduleBell();
-    }, wait);
-  };
-  scheduleBell();
-
-  ambient = {
-    gain: g,
-    stop: () => {
-      if (timer) clearTimeout(timer);
-      const now = ctx.currentTime;
-      g.gain.cancelScheduledValues(now);
-      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.5);
-      for (const n of nodes) { try { n.stop(now + 1.6); } catch { /* already stopped */ } }
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -1018,22 +884,6 @@ export function playUiClick(): void {
   run((e) => uiClick(e));
 }
 
-/** Start the subtle ambient loop (fades in over ~4 s). Safe to call twice. */
-export function startAmbient(): void {
-  run((e) => startAmbientInternal(e));
-}
-
-export function stopAmbient(): void {
-  if (ambient) {
-    ambient.stop();
-    ambient = null;
-  }
-}
-
-export function isAmbientPlaying(): boolean {
-  return ambient !== null;
-}
-
 function applyMaster(): void {
   if (!engine) return;
   const target = settings.muted ? 0 : settings.volume;
@@ -1046,6 +896,7 @@ export function setMuted(muted: boolean): void {
   settings = { ...settings, muted: !!muted };
   saveSettings();
   applyMaster();
+  notifySettings();
 }
 
 export function isMuted(): boolean {
@@ -1063,6 +914,7 @@ export function setVolume(volume: number): void {
   settings = { ...settings, volume: v };
   saveSettings();
   applyMaster();
+  notifySettings();
 }
 
 export function getVolume(): number {

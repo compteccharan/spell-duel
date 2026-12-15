@@ -13,7 +13,7 @@
 - **Auth:** WorkOS
 - **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-15T12:45:00Z
+- **Last updated:** 2026-12-15T13:57:17Z
 
 ## Partner evidence
 
@@ -24,7 +24,7 @@
 
 ## Art and audio
 
-All arena art is hand-made by code (pixel/SVG scanlines and geometry in `art/gen_art.py`, served from `public/art/` with `art.css`). All sound is synthesized with the Web Audio API (`src/audio/sfx.ts`) and the matching offline renderer (`audio/gen_audio.py`). No AI image or audio models were used for these packs.
+All arena art is hand-made by code (pixel/SVG scanlines and geometry in `art/gen_art.py`, served from `public/art/` with `art.css`). SFX are synthesized with the Web Audio API (`src/audio/sfx.ts`) and the matching offline renderer (`audio/gen_audio.py`). Background music uses two CC0 OpenGameArt loops in `public/music/` (Vampire's Piano by TAD; Catmint by Kistol) via `src/audio/music.ts` — not AI-generated. No AI image or audio models were used for these packs.
 
 ## Log
 
@@ -57,3 +57,6 @@ Session 6 — real accounts with WorkOS AuthKit while guest play keeps working. 
 
 ### 2026-12-15 - working tree
 Session 7 — Duel the AI. Mastra rival Agent (`convex/ai/rivalAgent.ts`) on the same Gemini Flash-Lite path as the judge (`convex/ai/model.ts`) returns zod `{taunt,spell}`; spells go through `judgeCast` / `applyJudgement`. Difficulties Apprentice/Adept/Archmage with named rivals, server-side apprentice fizzle, Archmage counter-element hint, 1.5–3s thinking delay + AI watchdog, fallback spell lists in `scoring.ts`, vs-AI `aiWins`/`aiLosses` (not PvP streaks). Lobby illustrated mode tiles + compact play header; `scripts/check-ai.mts`. Convex features: schema, mutations, actions, scheduled functions (`convex/aiDuel.ts`, `convex/ai/runAiTurn.ts`, `convex/ai/rivals.ts`, `convex/judgement.ts`, `convex/lib/stats.ts`, `src/Lobby.tsx`, `src/AiDuelScreen.tsx`).
+
+### 2026-12-15 - working tree
+Session 8 — real CC0 bed music. Replaced the synthesized ambient drone (pink-noise wind bed) with Vampire's Piano (TAD) for match screens and Catmint (Kistol) for lobby/profile/callback; OGG loops + MP3 fallback in `public/music/`, driven by `src/audio/music.ts` / `useMusicTrack` from App, mute-aware crossfade under SFX. Removed `startAmbient`/`stopAmbient` from the SFX bundle and offline `ambient_loop` render. Credits in README + this log. No Convex backend changes.

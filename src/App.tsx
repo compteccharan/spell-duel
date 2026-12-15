@@ -14,6 +14,7 @@ import {
   saveDisplayName,
   takePendingRoom,
 } from "./lib/guest";
+import { useMusicTrack, type MusicTrack } from "./audio/music";
 import { unlockAudio } from "./audio/sfx";
 
 type PlayScreen =
@@ -201,6 +202,14 @@ export default function App() {
       window.removeEventListener("keydown", unlock);
     };
   }, []);
+
+  const musicTrack: MusicTrack =
+    screen.kind === "practice" ||
+    screen.kind === "ai" ||
+    screen.kind === "room"
+      ? "match"
+      : "lobby";
+  useMusicTrack(musicTrack);
 
   const playScreens =
     screen.kind === "room" ||
