@@ -84,6 +84,10 @@ body {
 
 .duel-header {
   text-align: center;
+  /* Clear fixed mute (2.4rem + 0.85rem inset) so title never sits under it. */
+  padding-inline: 3.4rem;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .brand {
@@ -94,12 +98,14 @@ body {
   letter-spacing: 0.06em;
   color: var(--parchment);
   text-shadow: 0 2px 0 #0008;
+  overflow-wrap: anywhere;
 }
 
 .tagline {
   margin: 0.4rem 0 0;
   color: var(--parchment-dim);
   font-size: 1.05rem;
+  overflow-wrap: anywhere;
 }
 
 .arena {
@@ -140,6 +146,9 @@ body {
   text-transform: uppercase;
   color: var(--parchment-dim);
   text-shadow: 0 1px 0 #000a;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .sd-hp {
@@ -379,6 +388,7 @@ body {
   text-align: center;
   color: var(--parchment);
   font-size: 0.98rem;
+  overflow-wrap: anywhere;
 }
 
 .last-cast.muted {
@@ -391,6 +401,9 @@ body {
   align-items: center;
   gap: 0.45rem;
   max-width: min(560px, 100%);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .last-cast-meta {
@@ -479,6 +492,7 @@ body {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--parchment-dim);
+  overflow-wrap: anywhere;
 }
 
 .stats-list {
@@ -873,6 +887,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
 }
 
 .announcer-reveal__badge {
@@ -880,11 +895,27 @@ body {
   align-items: center;
   gap: 0.5rem;
   justify-content: center;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .announcer-reveal .sd-frame--banner {
   width: min(480px, 100%);
   min-height: 72px;
+  height: auto;
+  aspect-ratio: unset;
+}
+
+.announcer-reveal .sd-frame--banner > .sd-frame__body {
+  /* In-flow (grid cell) so 160-char narration grows the banner past 72px. */
+  position: relative;
+  inset: auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0.55rem 13%;
+  align-items: center;
+  justify-content: center;
 }
 
 .announcer-reveal .cast-narration {
@@ -893,6 +924,9 @@ body {
   line-height: 1.35;
   color: var(--parchment);
   text-shadow: 0 1px 0 #000a;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

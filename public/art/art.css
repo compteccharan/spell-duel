@@ -124,11 +124,28 @@
    The safe text area is the inset of .sd-frame__body, sized to clear the ornaments. */
 .sd-frame { background-repeat: no-repeat; background-size: 100% 100%; box-sizing: border-box; image-rendering: pixelated; position: relative; }
 .sd-frame--card   { aspect-ratio: 3 / 4; }
-.sd-frame--banner { aspect-ratio: 400 / 88; }
-/* put your content in .sd-frame__body: it is inset in % of the frame itself (CSS padding % would use the parent's width) */
-.sd-frame__body { position: absolute; display: flex; min-width: 0; }
-.sd-frame--card   > .sd-frame__body { inset: 11% 12%; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
-.sd-frame--banner > .sd-frame__body { inset: 5% 13%; align-items: center; gap: 12px; }
+/* Banner: grid + ratio sizer keeps ~400×88 as a floor; in-flow body grows taller with wrap. */
+.sd-frame--banner { display: grid; height: auto; min-height: 72px; }
+.sd-frame--banner::before {
+  content: "";
+  width: 0;
+  padding-bottom: calc(88 / 400 * 100%);
+  grid-area: 1 / 1;
+}
+/* Cards keep an absolute inset body. Banners use padding so content participates in height. */
+.sd-frame__body { display: flex; min-width: 0; }
+.sd-frame--card   > .sd-frame__body { position: absolute; inset: 11% 12%; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.sd-frame--banner > .sd-frame__body {
+  position: relative;
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 5% 13%;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
 .sd-frame--card.sd-tier--common    { background-image: url("tiers/frame_common_card.svg"); }
 .sd-frame--card.sd-tier--uncommon  { background-image: url("tiers/frame_uncommon_card.svg"); }
 .sd-frame--card.sd-tier--rare      { background-image: url("tiers/frame_rare_card.svg"); }
