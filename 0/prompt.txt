@@ -1,0 +1,5 @@
+Read AGENTS.md first. Fix two Entire Trail #14 review findings:
+1. convex/lib/scoring.ts: the echo (cross-cast repeat) penalty is subtracted before the max clamp, so a strong spell like "fire ice bolt shadow arcane" still deals 30 every time it is repeated. Clamp normal damage to the 30 max first, then subtract the echo penalty, then enforce the 5 minimum. Keep baseDamage pure and update the docstring examples to the real numbers.
+2. src/DuelScreen.tsx: add maxLength={200} to the spell input, and when the cast error is a ConvexError show its message (error.data) instead of the generic fizzle text; keep "The spell fizzled - try again" for other errors.
+Run npx convex codegen if needed and make npm run build pass. Add one line to the latest hackathon.md log entry and bump Last updated.
+Rules: don't read or print .env files, don't commit or push, don't guess package names, don't touch .cursor/hooks.json or .entire/. End by listing 2 manual test steps.
