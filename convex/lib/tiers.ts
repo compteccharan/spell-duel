@@ -1,9 +1,8 @@
+import { v } from "convex/values";
 import {
   CROSS_CAST_PENALTY,
   MAX_HIT,
   MIN_DAMAGE,
-  echoKey,
-  tokenize,
 } from "./scoring";
 
 export const TIERS = [
@@ -16,6 +15,16 @@ export const TIERS = [
 ] as const;
 
 export type Tier = (typeof TIERS)[number];
+
+/** Shared Convex validator derived from TIERS (schema + mutations). */
+export const tierValidator = v.union(
+  v.literal(TIERS[0]),
+  v.literal(TIERS[1]),
+  v.literal(TIERS[2]),
+  v.literal(TIERS[3]),
+  v.literal(TIERS[4]),
+  v.literal(TIERS[5]),
+);
 
 export const TIER_BANDS: Record<Tier, { min: number; max: number }> = {
   common: { min: 6, max: 10 },
@@ -64,6 +73,10 @@ const FALLBACK_NARRATION: Record<Tier, readonly string[]> = {
 
 export function isTier(value: unknown): value is Tier {
   return typeof value === "string" && (TIERS as readonly string[]).includes(value);
+}
+
+export function isEpicPlus(tier: Tier): boolean {
+  return EPIC_PLUS.has(tier);
 }
 
 export function clampTier(tier: Tier, maxTier: Tier): Tier {
@@ -138,8 +151,6 @@ export type AntiFarmInput = {
   multiplier: number;
   baseDamage: number;
   repeated: boolean;
-  /** Prior applied casts by this player in this duel with the same echo key. */
-  priorSameKeyCount: number;
   /** Prior applied epic+ casts by this player with the same echo key. */
   priorEpicPlusSameKey: number;
   /** Prior applied mythic casts by this player with the same echo key. */
@@ -148,10 +159,10 @@ export type AntiFarmInput = {
 
 /**
  * Final damage: tier band (scaled by multiplier), floored by baseDamage,
- * echo penalty, epic+ repeat decay, mythic farm cap, hard max 60.
+ * echo penalty once, epic+ repeat decay, mythic farm cap, hard max 60.
  */
 export function finalJudgedDamage(input: AntiFarmInput): number {
-  let tier = input.tier;
+  const tier = input.tier;
   let damage = bandDamage(tier, input.multiplier);
   damage = Math.max(damage, input.baseDamage);
 
@@ -174,13 +185,3 @@ export function finalJudgedDamage(input: AntiFarmInput): number {
   damage = Math.min(MAX_HIT, Math.max(MIN_DAMAGE, Math.round(damage)));
   return damage;
 }
-
-export function hashPick(seed: string, modulo: number): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) {
-    h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return modulo <= 0 ? 0 : h % modulo;
-}
-
-export { echoKey, tokenize, NAME_TOKEN, EPIC_PLUS };

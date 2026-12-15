@@ -1,7 +1,8 @@
 /**
  * Instant spell damage — no AI, no network.
  *
- * Clamp order: score → max 30 → subtract echo penalty → min 5.
+ * Clamp order: score → max 30 → min 5.
+ * Cross-cast echo is flagged here but deducted once in finalJudgedDamage.
  *
  * Examples (optional recentSpells = prior casts by the same player):
  *   baseDamage("fire")                    → { damage: 6, repeated: false }
@@ -10,9 +11,9 @@
  *   baseDamage("fire fire fire fire")     → { damage: 5, repeated: false }  // word-repeat penalty
  *   baseDamage("arcane shadow lightning fire ice") → { damage: 30, repeated: false } // max clamp
  *   baseDamage("fire ice bolt shadow arcane", ["fire ice bolt shadow arcane"])
- *                                         → { damage: 20, repeated: true }  // echo after max
- *   baseDamage("fire", ["fire"])          → { damage: 5, repeated: true }   // cross-cast echo
- *   baseDamage("fire!", ["fire"])         → { damage: 5, repeated: true }  // punctuation ignored
+ *                                         → { damage: 30, repeated: true }  // floor unpenalized
+ *   baseDamage("fire", ["fire"])          → { damage: 6, repeated: true }   // echo flagged only
+ *   baseDamage("fire!", ["fire"])         → { damage: 6, repeated: true }  // punctuation ignored
  */
 
 const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
@@ -28,14 +29,12 @@ const ELEMENT_KEYWORDS: Record<string, readonly string[]> = {
   holy: ["holy", "light", "divine", "radiant", "bless"],
 };
 
-export const ELEMENT_NAMES = Object.keys(ELEMENT_KEYWORDS) as readonly string[];
-
 const DAMAGE_PER_ELEMENT = 5;
 const COMBO_BONUS = 4;
 const LENGTH_CAP_CHARS = 40;
 const LENGTH_DAMAGE_PER_CHAR = 0.15;
 const REPEAT_PENALTY = 2;
-/** Flat penalty when echo key matches a recent cast. */
+/** Flat penalty when echo key matches a recent cast (applied in finalJudgedDamage). */
 const CROSS_CAST_PENALTY = 10;
 const MIN_DAMAGE = 5;
 const MAX_DAMAGE = 30;
@@ -87,9 +86,9 @@ function repeatPenalty(words: string[]): number {
 }
 
 /**
- * Pure, sync damage for a typed spell. Clamped to 5–30.
- * Pass recentSpells (same player) to apply a cross-cast echo penalty.
- * Used as the floor for AI-judged damage and as the timeout fallback.
+ * Pure, sync damage for a typed spell. Clamped to 5–30 (unpenalized floor).
+ * Pass recentSpells (same player) to compute the repeated/echo flag only —
+ * the −10 echo deduction is applied once in finalJudgedDamage.
  */
 export function baseDamage(
   spell: string,
@@ -110,14 +109,12 @@ export function baseDamage(
 
   const key = echoKey(spell);
   const repeated = recentSpells.some((prior) => echoKey(prior) === key);
-  const crossCastPenalty = repeated ? CROSS_CAST_PENALTY : 0;
 
-  // Max-clamp first so echo still bites spells that already hit the ceiling.
   const capped = Math.min(
     MAX_DAMAGE,
     Math.round(elementDamage + combo + lengthDamage - wordPenalty),
   );
-  const damage = Math.max(MIN_DAMAGE, capped - crossCastPenalty);
+  const damage = Math.max(MIN_DAMAGE, capped);
   return { damage, repeated };
 }
 

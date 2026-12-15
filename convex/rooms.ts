@@ -11,6 +11,12 @@ import {
   elementsForSpell,
 } from "./lib/scoring";
 import { isTier, type Tier } from "./lib/tiers";
+import {
+  WATCHDOG_MS,
+  opponentId,
+  statsForPlayer,
+  type PlayerStats,
+} from "./lib/duel";
 import { isValidRoomCode, makeRoomCode } from "./lib/roomCode";
 
 const MAX_CODE_ATTEMPTS = 12;
@@ -79,13 +85,6 @@ async function playerByGuest(
     .unique();
 }
 
-function opponentId(
-  duel: Doc<"duels">,
-  casterId: Id<"players">,
-): Id<"players"> {
-  return duel.player1Id === casterId ? duel.player2Id : duel.player1Id;
-}
-
 async function startDuel(
   ctx: MutationCtx,
   room: Doc<"rooms">,
@@ -121,85 +120,12 @@ async function startDuel(
   return duelId;
 }
 
-/** Loser goes first. Finished duels always set winnerId (cast KO or leave forfeit). */
+/** Loser goes first. Abandoned duels have no winner — host opens rematch. */
 function rematchFirstPlayer(prev: Doc<"duels">): Id<"players"> {
   if (!prev.winnerId) {
-    throw new ConvexError("Previous duel has no winner.");
+    return prev.player1Id;
   }
   return opponentId(prev, prev.winnerId);
-}
-
-type PlayerStats = {
-  hp: number;
-  casts: number;
-  totalDamage: number;
-  echoes: number;
-  fizzles: number;
-  highestTier: Tier | null;
-  avgCastTimeMs: number | null;
-  fastestCastTimeMs: number | null;
-};
-
-async function statsForPlayer(
-  ctx: QueryCtx,
-  duel: Doc<"duels">,
-  playerId: Id<"players">,
-): Promise<PlayerStats> {
-  const rows = await ctx.db
-    .query("spells")
-    .withIndex("by_duelId_and_playerId", (q) =>
-      q.eq("duelId", duel._id).eq("playerId", playerId),
-    )
-    .collect();
-
-  let casts = 0;
-  let totalDamage = 0;
-  let echoes = 0;
-  let fizzles = 0;
-  let highest: Tier | null = null;
-  const times: number[] = [];
-  const order = [
-    "common",
-    "uncommon",
-    "rare",
-    "epic",
-    "legendary",
-    "mythic",
-  ] as const;
-
-  for (const s of rows) {
-    if (s.status === "fizzled") {
-      fizzles += 1;
-      continue;
-    }
-    if (s.status === "pending") continue;
-    casts += 1;
-    totalDamage += s.damage;
-    if (s.repeated) echoes += 1;
-    if (s.castTimeMs != null) times.push(s.castTimeMs);
-    if (s.tier && isTier(s.tier)) {
-      if (!highest || order.indexOf(s.tier) > order.indexOf(highest)) {
-        highest = s.tier;
-      }
-    }
-  }
-
-  const hp =
-    duel.player1Id === playerId ? duel.player1Hp : duel.player2Hp;
-
-  return {
-    hp,
-    casts,
-    totalDamage,
-    echoes,
-    fizzles,
-    highestTier: highest,
-    avgCastTimeMs:
-      times.length > 0
-        ? Math.round(times.reduce((a, b) => a + b, 0) / times.length)
-        : null,
-    fastestCastTimeMs: times.length > 0 ? Math.min(...times) : null,
-  };
 }
 
 /** Create a waiting room with a short shareable code. */
@@ -482,6 +408,10 @@ export const castInRoom = mutation({
     if (duel.turnPlayerId !== caster._id) {
       throw new ConvexError("It is not your turn.");
     }
+    const now = Date.now();
+    if (duel.turnDeadline != null && now > duel.turnDeadline) {
+      throw new ConvexError("Too slow - the turn passed");
+    }
 
     const recent = await ctx.db
       .query("spells")
@@ -495,7 +425,6 @@ export const castInRoom = mutation({
       .map((row) => row.text);
 
     const { damage: floorDamage, repeated } = baseDamage(text, recentSpells);
-    const now = Date.now();
     const turnStartedAt =
       duel.turnDeadline != null
         ? duel.turnDeadline - TURN_MS
@@ -505,6 +434,8 @@ export const castInRoom = mutation({
     const spellId = await ctx.db.insert("spells", {
       text,
       player: caster.guestId ?? String(caster._id),
+      guestId: caster.guestId ?? args.guestId,
+      casterName: caster.displayName,
       damage: 0,
       createdAt: now,
       roomId: room._id,
@@ -525,6 +456,11 @@ export const castInRoom = mutation({
     });
 
     await ctx.scheduler.runAfter(0, internal.judge.judgeCast, { spellId });
+    await ctx.scheduler.runAfter(
+      WATCHDOG_MS,
+      internal.judgement.watchdogPendingCast,
+      { spellId },
+    );
 
     return { spellId, pending: true as const, repeated };
   },

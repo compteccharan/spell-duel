@@ -224,8 +224,25 @@ export default function RoomScreen({ code, displayName, onLeave }: Props) {
   const finished = duel?.status === "finished";
   const iWon = Boolean(finished && me != null && duel?.winnerId === me);
 
-  // Closed rooms: victory/forfeit first, then who closed, then generic close.
+  // Closed rooms: abandoned, victory/forfeit, who closed, then generic close.
   if (room.status === "closed") {
+    if (duel?.endReason === "abandoned") {
+      return (
+        <div className="duel-shell">
+          <div className="result-panel">
+            <p className="brand">Spell Duel</p>
+            <h1 className="result-title">Duel abandoned</h1>
+            <p className="result-sub">
+              Both wizards went idle. The arena closed the duel.
+            </p>
+            <button type="button" className="cast-btn" onClick={onLeave}>
+              Back to lobby
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (iWon) {
       const forfeited = duel?.endReason === "forfeit";
       return (

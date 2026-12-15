@@ -11,6 +11,7 @@
 import type * as health from "../health.js";
 import type * as judge from "../judge.js";
 import type * as judgement from "../judgement.js";
+import type * as lib_duel from "../lib/duel.js";
 import type * as lib_roomCode from "../lib/roomCode.js";
 import type * as lib_scoring from "../lib/scoring.js";
 import type * as lib_tiers from "../lib/tiers.js";
@@ -27,6 +28,7 @@ declare const fullApi: ApiFromModules<{
   health: typeof health;
   judge: typeof judge;
   judgement: typeof judgement;
+  "lib/duel": typeof lib_duel;
   "lib/roomCode": typeof lib_roomCode;
   "lib/scoring": typeof lib_scoring;
   "lib/tiers": typeof lib_tiers;

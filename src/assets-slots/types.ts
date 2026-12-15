@@ -1,10 +1,6 @@
-export type SpellTier =
-  | "common"
-  | "uncommon"
-  | "rare"
-  | "epic"
-  | "legendary"
-  | "mythic";
+import type { Tier } from "../../convex/lib/tiers";
+
+export type SpellTier = Tier;
 
 export type SpellElement =
   | "fire"

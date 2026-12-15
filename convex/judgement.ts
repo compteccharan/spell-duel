@@ -3,47 +3,39 @@ import {
   internalQuery,
   query,
 } from "./_generated/server";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import {
-  START_HP,
   TURN_MS,
   echoKey,
   elementsForSpell,
 } from "./lib/scoring";
 import {
   type Tier,
-  EPIC_PLUS,
+  clampTier,
+  fallbackNarration,
   finalJudgedDamage,
+  injectionCapTier,
+  isEpicPlus,
   isTier,
   narrationTemplateFromLine,
   sanitizeNarration,
+  tierFromBaseDamage,
+  tierValidator,
 } from "./lib/tiers";
+import {
+  MAX_CONSECUTIVE_FIZZLES,
+  STATS_SPELL_LIMIT,
+  hpField,
+  opponentId,
+} from "./lib/duel";
 
-const tierValidator = v.union(
-  v.literal("common"),
-  v.literal("uncommon"),
-  v.literal("rare"),
-  v.literal("epic"),
-  v.literal("legendary"),
-  v.literal("mythic"),
-);
-
-function opponentId(
-  duel: Doc<"duels">,
-  casterId: Id<"players">,
-): Id<"players"> {
-  return duel.player1Id === casterId ? duel.player2Id : duel.player1Id;
-}
-
-function hpField(
-  duel: Doc<"duels">,
-  playerId: Id<"players">,
-): "player1Hp" | "player2Hp" {
-  return duel.player1Id === playerId ? "player1Hp" : "player2Hp";
-}
+const RATE_WINDOW_MS = 60_000;
+const GUEST_LLM_PER_MIN = 12;
+const GLOBAL_LLM_PER_MIN = 120;
+const GLOBAL_RATE_KEY = "__global_llm__";
 
 async function scheduleTurnDeadline(
   ctx: MutationCtx,
@@ -60,6 +52,21 @@ async function scheduleTurnDeadline(
   return deadline;
 }
 
+async function abandonDuel(ctx: MutationCtx, duel: Doc<"duels">) {
+  const now = Date.now();
+  await ctx.db.patch(duel._id, {
+    status: "finished",
+    endReason: "abandoned",
+    winnerId: undefined,
+    endedAt: now,
+    pendingCastId: undefined,
+    turnDeadline: undefined,
+  });
+  await ctx.db.patch(duel.roomId, {
+    status: "closed",
+  });
+}
+
 /** Load spell + context for the judge action (cache key, name, base). */
 export const getCastContext = internalQuery({
   args: { spellId: v.id("spells") },
@@ -67,13 +74,14 @@ export const getCastContext = internalQuery({
     const spell = await ctx.db.get(args.spellId);
     if (!spell) return null;
 
-    let casterName = "Wizard";
+    let casterName = spell.casterName?.trim() || "Wizard";
+    let guestId = spell.guestId ?? null;
     if (spell.playerId) {
       const player = await ctx.db.get(spell.playerId);
-      if (player) casterName = player.displayName;
-    } else if (spell.status === "pending" && spell.narration) {
-      // Practice casts stash display name in narration until apply.
-      casterName = spell.narration.slice(0, 40);
+      if (player) {
+        casterName = player.displayName;
+        guestId = guestId ?? player.guestId ?? null;
+      }
     }
 
     const normalizedKey = spell.normalizedKey ?? echoKey(spell.text);
@@ -89,6 +97,7 @@ export const getCastContext = internalQuery({
       text: spell.text,
       status: spell.status ?? "applied",
       casterName,
+      guestId,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
       duelId: spell.duelId ?? null,
@@ -119,12 +128,14 @@ async function antiFarmCounts(
       .withIndex("by_duelId_and_playerId", (q) =>
         q.eq("duelId", duelId).eq("playerId", playerId),
       )
-      .collect();
+      .order("desc")
+      .take(STATS_SPELL_LIMIT);
   } else {
     rows = await ctx.db
       .query("spells")
       .withIndex("by_player", (q) => q.eq("player", playerKey))
-      .collect();
+      .order("desc")
+      .take(STATS_SPELL_LIMIT);
   }
 
   const prior = rows.filter(
@@ -137,18 +148,18 @@ async function antiFarmCounts(
   let priorEpicPlusSameKey = 0;
   let priorMythicSameKey = 0;
   for (const s of prior) {
-    if (s.tier && EPIC_PLUS.has(s.tier as Tier)) priorEpicPlusSameKey += 1;
+    if (s.tier && isEpicPlus(s.tier as Tier)) priorEpicPlusSameKey += 1;
     if (s.tier === "mythic") priorMythicSameKey += 1;
   }
 
   return {
-    priorSameKeyCount: prior.length,
     priorEpicPlusSameKey,
     priorMythicSameKey,
   };
 }
 
-async function upsertJudgementCache(
+/** Insert-only judgements cache: never overwrite tier/narration once set. */
+async function insertJudgementCache(
   ctx: MutationCtx,
   args: {
     normalizedKey: string;
@@ -168,10 +179,6 @@ async function upsertJudgementCache(
     await ctx.db.patch(existing._id, {
       timesCast: existing.timesCast + 1,
       updatedAt: now,
-      // Refresh flavour when a live LLM judgement arrives (fixes poisoned fallbacks).
-      tier: args.tier,
-      multiplier: args.multiplier,
-      narrationTemplate: args.narrationTemplate,
     });
     return existing._id;
   }
@@ -184,6 +191,207 @@ async function upsertJudgementCache(
     createdAt: now,
     updatedAt: now,
   });
+}
+
+async function bumpRateWindow(
+  ctx: MutationCtx,
+  key: string,
+  limit: number,
+  now: number,
+): Promise<boolean> {
+  const row = await ctx.db
+    .query("rateLimits")
+    .withIndex("by_key", (q) => q.eq("key", key))
+    .unique();
+
+  if (!row || now - row.windowStart >= RATE_WINDOW_MS) {
+    if (row) {
+      await ctx.db.patch(row._id, { windowStart: now, count: 1 });
+    } else {
+      await ctx.db.insert("rateLimits", {
+        key,
+        windowStart: now,
+        count: 1,
+      });
+    }
+    return true;
+  }
+
+  if (row.count >= limit) {
+    return false;
+  }
+  await ctx.db.patch(row._id, { count: row.count + 1 });
+  return true;
+}
+
+/**
+ * Fixed-window LLM budget: guest ≤12/min and global ≤120/min.
+ * Returns allowLlm=false when exceeded (caller uses local fallback).
+ */
+export const consumeLlmBudget = internalMutation({
+  args: {
+    guestId: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const guestKey = args.guestId?.trim();
+    if (guestKey) {
+      const guestOk = await bumpRateWindow(
+        ctx,
+        `guest:${guestKey}`,
+        GUEST_LLM_PER_MIN,
+        now,
+      );
+      if (!guestOk) return { allowLlm: false as const };
+    }
+    const globalOk = await bumpRateWindow(
+      ctx,
+      GLOBAL_RATE_KEY,
+      GLOBAL_LLM_PER_MIN,
+      now,
+    );
+    return { allowLlm: globalOk };
+  },
+});
+
+type ApplyArgs = {
+  spellId: Id<"spells">;
+  tier: Tier;
+  multiplier: number;
+  narration: string;
+  fromCache: boolean;
+  cacheResult?: boolean;
+};
+
+async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
+  const spell = await ctx.db.get(args.spellId);
+  if (!spell) return { ok: false as const, reason: "missing" };
+  if (spell.status === "applied" || spell.status === "fizzled") {
+    return { ok: true as const, idempotent: true as const };
+  }
+
+  const tier = (isTier(args.tier) ? args.tier : "common") as Tier;
+  const multiplier = Math.max(0, Math.min(1, args.multiplier));
+  let casterName = spell.casterName?.trim() || "Wizard";
+  if (spell.playerId) {
+    casterName =
+      (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
+  }
+  const narration = sanitizeNarration(args.narration, casterName);
+  const normalizedKey = spell.normalizedKey ?? echoKey(spell.text);
+  const base = spell.baseDamage ?? spell.damage;
+  const repeated = spell.repeated ?? false;
+
+  const counts = await antiFarmCounts(
+    ctx,
+    spell.duelId,
+    spell.playerId,
+    spell.player,
+    normalizedKey,
+    spell._id,
+  );
+
+  const damage = finalJudgedDamage({
+    tier,
+    multiplier,
+    baseDamage: base,
+    repeated,
+    priorEpicPlusSameKey: counts.priorEpicPlusSameKey,
+    priorMythicSameKey: counts.priorMythicSameKey,
+  });
+
+  const template = narrationTemplateFromLine(narration, casterName);
+  const shouldCache = args.cacheResult === true;
+  if (shouldCache) {
+    await insertJudgementCache(ctx, {
+      normalizedKey,
+      tier,
+      multiplier,
+      narrationTemplate: template,
+    });
+  }
+
+  const now = Date.now();
+  await ctx.db.patch(spell._id, {
+    status: "applied",
+    tier,
+    multiplier,
+    narration,
+    damage,
+    appliedAt: now,
+    elements: spell.elements ?? elementsForSpell(spell.text),
+  });
+
+  if (!spell.duelId || !spell.playerId) {
+    return {
+      ok: true as const,
+      damage,
+      tier,
+      narration,
+      fromCache: args.fromCache,
+    };
+  }
+
+  const duel = await ctx.db.get(spell.duelId);
+  if (!duel || duel.status !== "active") {
+    return {
+      ok: true as const,
+      damage,
+      tier,
+      narration,
+      fromCache: args.fromCache,
+    };
+  }
+
+  // Only the pending cast for this duel may apply HP (idempotent lock).
+  if (duel.pendingCastId && duel.pendingCastId !== spell._id) {
+    return { ok: false as const, reason: "not-pending" };
+  }
+
+  const foeId = opponentId(duel, spell.playerId);
+  const foeHpKey = hpField(duel, foeId);
+  const nextFoeHp = Math.max(0, duel[foeHpKey] - damage);
+  const nextCounter = (duel.turnCounter ?? 0) + 1;
+
+  const patch: {
+    player1Hp?: number;
+    player2Hp?: number;
+    turnPlayerId: Id<"players">;
+    turnCounter: number;
+    turnDeadline?: number;
+    pendingCastId?: undefined;
+    consecutiveFizzles?: number;
+    status?: "finished";
+    winnerId?: Id<"players">;
+    endReason?: "ko" | "forfeit" | "abandoned";
+    endedAt?: number;
+  } = {
+    turnPlayerId: foeId,
+    turnCounter: nextCounter,
+    pendingCastId: undefined,
+    consecutiveFizzles: 0,
+  };
+  patch[foeHpKey] = nextFoeHp;
+
+  if (nextFoeHp <= 0) {
+    patch.status = "finished";
+    patch.winnerId = spell.playerId;
+    patch.endReason = "ko";
+    patch.endedAt = now;
+    patch.turnDeadline = undefined;
+    await ctx.db.patch(duel._id, patch);
+  } else {
+    await ctx.db.patch(duel._id, patch);
+    await scheduleTurnDeadline(ctx, duel._id, nextCounter);
+  }
+
+  return {
+    ok: true as const,
+    damage,
+    tier,
+    narration,
+    fromCache: args.fromCache,
+  };
 }
 
 /**
@@ -201,121 +409,50 @@ export const applyJudgement = internalMutation({
     cacheResult: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const spell = await ctx.db.get(args.spellId);
-    if (!spell) return { ok: false as const, reason: "missing" };
-    if (spell.status === "applied" || spell.status === "fizzled") {
-      return { ok: true as const, idempotent: true as const };
-    }
-
-    const tier = (isTier(args.tier) ? args.tier : "common") as Tier;
-    const multiplier = Math.max(0, Math.min(1, args.multiplier));
-    let casterName = "Wizard";
-    if (spell.playerId) {
-      casterName =
-        (await ctx.db.get(spell.playerId))?.displayName ?? "Wizard";
-    } else if (spell.narration) {
-      casterName = spell.narration.slice(0, 40);
-    }
-    const narration = sanitizeNarration(args.narration, casterName);
-    const normalizedKey = spell.normalizedKey ?? echoKey(spell.text);
-    const base = spell.baseDamage ?? spell.damage;
-    const repeated = spell.repeated ?? false;
-
-    const counts = await antiFarmCounts(
-      ctx,
-      spell.duelId,
-      spell.playerId,
-      spell.player,
-      normalizedKey,
-      spell._id,
-    );
-
-    const damage = finalJudgedDamage({
-      tier,
-      multiplier,
-      baseDamage: base,
-      repeated,
-      priorSameKeyCount: counts.priorSameKeyCount,
-      priorEpicPlusSameKey: counts.priorEpicPlusSameKey,
-      priorMythicSameKey: counts.priorMythicSameKey,
+    return await applyJudgementCore(ctx, {
+      spellId: args.spellId,
+      tier: args.tier as Tier,
+      multiplier: args.multiplier,
+      narration: args.narration,
+      fromCache: args.fromCache,
+      cacheResult: args.cacheResult,
     });
-
-    const template = narrationTemplateFromLine(narration, casterName);
-    const shouldCache = args.cacheResult !== false;
-    if (shouldCache) {
-      await upsertJudgementCache(ctx, {
-        normalizedKey,
-        tier,
-        multiplier,
-        narrationTemplate: template,
-      });
-    }
-
-    const now = Date.now();
-    await ctx.db.patch(spell._id, {
-      status: "applied",
-      tier,
-      multiplier,
-      narration,
-      damage,
-      appliedAt: now,
-      elements: spell.elements ?? elementsForSpell(spell.text),
-    });
-
-    if (!spell.duelId || !spell.playerId) {
-      return { ok: true as const, damage, tier, narration };
-    }
-
-    const duel = await ctx.db.get(spell.duelId);
-    if (!duel || duel.status !== "active") {
-      return { ok: true as const, damage, tier, narration };
-    }
-
-    // Only the pending cast for this duel may apply HP (idempotent lock).
-    if (duel.pendingCastId && duel.pendingCastId !== spell._id) {
-      return { ok: false as const, reason: "not-pending" };
-    }
-
-    const foeId = opponentId(duel, spell.playerId);
-    const foeHpKey = hpField(duel, foeId);
-    const nextFoeHp = Math.max(0, duel[foeHpKey] - damage);
-    const nextCounter = (duel.turnCounter ?? 0) + 1;
-
-    const patch: {
-      player1Hp?: number;
-      player2Hp?: number;
-      turnPlayerId: Id<"players">;
-      turnCounter: number;
-      turnDeadline?: number;
-      pendingCastId?: undefined;
-      status?: "finished";
-      winnerId?: Id<"players">;
-      endReason?: "ko" | "forfeit";
-      endedAt?: number;
-    } = {
-      turnPlayerId: foeId,
-      turnCounter: nextCounter,
-      pendingCastId: undefined,
-    };
-    patch[foeHpKey] = nextFoeHp;
-
-    if (nextFoeHp <= 0) {
-      patch.status = "finished";
-      patch.winnerId = spell.playerId;
-      patch.endReason = "ko";
-      patch.endedAt = now;
-      patch.turnDeadline = undefined;
-      await ctx.db.patch(duel._id, patch);
-    } else {
-      await ctx.db.patch(duel._id, patch);
-      await scheduleTurnDeadline(ctx, duel._id, nextCounter);
-    }
-
-    return { ok: true as const, damage, tier, narration };
   },
 });
 
-/** Turn timed out: record a fizzle and pass the turn. */
+/** Local fallback if judgeCast never finishes (stuck pending lock). */
+export const watchdogPendingCast = internalMutation({
+  args: { spellId: v.id("spells") },
+  handler: async (ctx, args) => {
+    const spell = await ctx.db.get(args.spellId);
+    if (!spell || spell.status !== "pending") {
+      return { ok: false as const, reason: "not-pending" };
+    }
+
+    let casterName = spell.casterName?.trim() || "Wizard";
+    if (spell.playerId) {
+      casterName =
+        (await ctx.db.get(spell.playerId))?.displayName ?? casterName;
+    }
+    const base = spell.baseDamage ?? spell.damage;
+    let tier = tierFromBaseDamage(base);
+    const inj = injectionCapTier(spell.text);
+    if (inj) tier = clampTier(tier, inj);
+    const multiplier = 0.45;
+    const narration = fallbackNarration(tier, casterName);
+
+    return await applyJudgementCore(ctx, {
+      spellId: args.spellId,
+      tier,
+      multiplier,
+      narration,
+      fromCache: false,
+      cacheResult: false,
+    });
+  },
+});
+
+/** Turn timed out: record a fizzle and pass the turn (or abandon if idle). */
 export const fizzleTurn = internalMutation({
   args: {
     duelId: v.id("duels"),
@@ -337,6 +474,7 @@ export const fizzleTurn = internalMutation({
     const foeId = opponentId(duel, duel.turnPlayerId);
     const nextCounter = args.turnCounter + 1;
     const now = Date.now();
+    const consecutiveFizzles = (duel.consecutiveFizzles ?? 0) + 1;
 
     await ctx.db.insert("spells", {
       text: "",
@@ -346,6 +484,8 @@ export const fizzleTurn = internalMutation({
       roomId: duel.roomId,
       duelId: duel._id,
       playerId: duel.turnPlayerId,
+      guestId: caster?.guestId,
+      casterName: name,
       status: "fizzled",
       tier: "common",
       narration: sanitizeNarration(
@@ -358,106 +498,30 @@ export const fizzleTurn = internalMutation({
       repeated: false,
     });
 
+    if (consecutiveFizzles >= MAX_CONSECUTIVE_FIZZLES) {
+      await ctx.db.patch(duel._id, {
+        turnPlayerId: foeId,
+        turnCounter: nextCounter,
+        pendingCastId: undefined,
+        consecutiveFizzles,
+      });
+      const refreshed = await ctx.db.get(duel._id);
+      if (refreshed) await abandonDuel(ctx, refreshed);
+      return { ok: true as const, abandoned: true as const };
+    }
+
     await ctx.db.patch(duel._id, {
       turnPlayerId: foeId,
       turnCounter: nextCounter,
       pendingCastId: undefined,
+      consecutiveFizzles,
     });
     await scheduleTurnDeadline(ctx, duel._id, nextCounter);
     return { ok: true as const };
   },
 });
 
-export type PlayerStats = {
-  hp: number;
-  casts: number;
-  totalDamage: number;
-  echoes: number;
-  fizzles: number;
-  highestTier: Tier | null;
-  avgCastTimeMs: number | null;
-  fastestCastTimeMs: number | null;
-};
-
-async function statsForPlayer(
-  ctx: QueryCtx,
-  duel: Doc<"duels">,
-  playerId: Id<"players">,
-): Promise<PlayerStats> {
-  const rows = await ctx.db
-    .query("spells")
-    .withIndex("by_duelId_and_playerId", (q) =>
-      q.eq("duelId", duel._id).eq("playerId", playerId),
-    )
-    .collect();
-
-  let casts = 0;
-  let totalDamage = 0;
-  let echoes = 0;
-  let fizzles = 0;
-  let highest: Tier | null = null;
-  const times: number[] = [];
-
-  for (const s of rows) {
-    if (s.status === "fizzled") {
-      fizzles += 1;
-      continue;
-    }
-    if (s.status === "pending") continue;
-    casts += 1;
-    totalDamage += s.damage;
-    if (s.repeated) echoes += 1;
-    if (s.castTimeMs != null) times.push(s.castTimeMs);
-    if (s.tier && isTier(s.tier)) {
-      if (
-        !highest ||
-        ["common", "uncommon", "rare", "epic", "legendary", "mythic"].indexOf(
-          s.tier,
-        ) >
-          ["common", "uncommon", "rare", "epic", "legendary", "mythic"].indexOf(
-            highest,
-          )
-      ) {
-        highest = s.tier;
-      }
-    }
-  }
-
-  const hp =
-    duel.player1Id === playerId ? duel.player1Hp : duel.player2Hp;
-
-  return {
-    hp,
-    casts,
-    totalDamage,
-    echoes,
-    fizzles,
-    highestTier: highest,
-    avgCastTimeMs:
-      times.length > 0
-        ? Math.round(times.reduce((a, b) => a + b, 0) / times.length)
-        : null,
-    fastestCastTimeMs: times.length > 0 ? Math.min(...times) : null,
-  };
-}
-
-/** Per-player duel stats derived from spells rows. */
-export const duelStats = query({
-  args: {
-    duelId: v.id("duels"),
-  },
-  handler: async (ctx, args) => {
-    const duel = await ctx.db.get(args.duelId);
-    if (!duel) return null;
-    const [player1, player2] = await Promise.all([
-      statsForPlayer(ctx, duel, duel.player1Id),
-      statsForPlayer(ctx, duel, duel.player2Id),
-    ]);
-    return { player1, player2, startHp: START_HP };
-  },
-});
-
-/** Practice: poll a pending spell until judged. */
+/** Practice: subscribe to a pending spell until judged. */
 export const getSpell = query({
   args: { spellId: v.id("spells") },
   handler: async (ctx, args) => {
@@ -478,7 +542,7 @@ export const getSpell = query({
   },
 });
 
-/** Cache lookup for preview / judge actions. */
+/** Cache lookup for judge actions (preview does not write cache). */
 export const getCachedJudgement = internalQuery({
   args: { normalizedKey: v.string() },
   handler: async (ctx, args) => {
@@ -495,25 +559,5 @@ export const getCachedJudgement = internalQuery({
       narrationTemplate: row.narrationTemplate,
       timesCast: row.timesCast,
     };
-  },
-});
-
-/** Upsert judgement cache from preview (no HP writes). */
-export const recordPreviewCache = internalMutation({
-  args: {
-    normalizedKey: v.string(),
-    tier: tierValidator,
-    multiplier: v.number(),
-    narrationTemplate: v.string(),
-  },
-  handler: async (ctx, args) => {
-    if (!args.normalizedKey) return { ok: false as const };
-    await upsertJudgementCache(ctx, {
-      normalizedKey: args.normalizedKey,
-      tier: args.tier as Tier,
-      multiplier: Math.max(0, Math.min(1, args.multiplier)),
-      narrationTemplate: args.narrationTemplate,
-    });
-    return { ok: true as const };
   },
 });

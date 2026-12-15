@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { useMutation, useConvex } from "convex/react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { getGuestId, newMatchId, playerKey } from "./lib/guest";
@@ -29,39 +29,8 @@ type LastPracticeCast = {
   elements: string[];
 };
 
-async function waitForJudgement(
-  convex: ReturnType<typeof useConvex>,
-  spellId: Id<"spells">,
-  timeoutMs = 12_000,
-): Promise<{
-  damage: number;
-  tier: SpellTier | null;
-  narration: string | null;
-  repeated: boolean;
-  elements: string[];
-  text: string;
-}> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const row = await convex.query(api.judgement.getSpell, { spellId });
-    if (row && row.status === "applied") {
-      return {
-        damage: row.damage,
-        tier: (row.tier as SpellTier | null) ?? null,
-        narration: row.narration,
-        repeated: row.repeated,
-        elements: row.elements,
-        text: row.text,
-      };
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error("Judgement timed out");
-}
-
 export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
   const castSpell = useMutation(api.spells.castSpell);
-  const convex = useConvex();
   const [guestId] = useState(() => getGuestId());
   const [matchId, setMatchId] = useState(() => newMatchId());
   const [youHp, setYouHp] = useState(START_HP);
@@ -77,6 +46,15 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
   const [lastCast, setLastCast] = useState<LastPracticeCast | null>(null);
   const [fxElement, setFxElement] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
+  const [pendingSpellId, setPendingSpellId] = useState<Id<"spells"> | null>(
+    null,
+  );
+  const appliedRef = useRef<Id<"spells"> | null>(null);
+
+  const pendingSpell = useQuery(
+    api.judgement.getSpell,
+    pendingSpellId ? { spellId: pendingSpellId } : "skip",
+  );
 
   function pushFloat(value: number, side: "you" | "dummy") {
     const id = Date.now() + Math.random();
@@ -99,11 +77,72 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     setEchoHint(false);
     setCastError(null);
     setLastCast(null);
+    setPendingSpellId(null);
+    appliedRef.current = null;
   }
+
+  useEffect(() => {
+    if (!pendingSpellId || !pendingSpell) return;
+    if (pendingSpell.status !== "applied") return;
+    if (appliedRef.current === pendingSpellId) return;
+    appliedRef.current = pendingSpellId;
+
+    const judged = {
+      text: pendingSpell.text,
+      damage: pendingSpell.damage,
+      tier: (pendingSpell.tier as SpellTier | null) ?? null,
+      narration: pendingSpell.narration,
+      repeated: pendingSpell.repeated,
+      elements: pendingSpell.elements,
+    };
+
+    setJudging(false);
+    setBusy(false);
+    setPendingSpellId(null);
+    setLastCast(judged);
+    setSpell("");
+
+    const el = judged.elements[0] ?? null;
+    setFxElement(el);
+    setCasting(true);
+    const big =
+      judged.tier === "epic" ||
+      judged.tier === "legendary" ||
+      judged.tier === "mythic";
+    playSound(big ? "epic" : "cast");
+    if (big) {
+      setShake(true);
+      window.setTimeout(() => setShake(false), 500);
+    }
+    window.setTimeout(() => {
+      setCasting(false);
+      setFxElement(null);
+    }, 700);
+
+    setDummyHp((prev) => {
+      const nextDummy = Math.max(0, prev - judged.damage);
+      pushFloat(judged.damage, "dummy");
+      if (nextDummy <= 0) {
+        setPhase("won");
+        playSound("ko");
+        return nextDummy;
+      }
+
+      const retaliate = 5 + Math.floor(Math.random() * 11);
+      setYouHp((youPrev) => {
+        const nextYou = Math.max(0, youPrev - retaliate);
+        pushFloat(retaliate, "you");
+        playSound("hit");
+        if (nextYou <= 0) setPhase("lost");
+        return nextYou;
+      });
+      return nextDummy;
+    });
+  }, [pendingSpell, pendingSpellId]);
 
   async function onCast(e?: FormEvent) {
     e?.preventDefault();
-    if (phase !== "fighting" || busy) return;
+    if (phase !== "fighting" || busy || pendingSpellId) return;
     const text = spell.trim();
     if (!text) return;
 
@@ -116,61 +155,15 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
       const { spellId, repeated } = await castSpell({
         text,
         player: playerKey(guestId, matchId),
+        guestId,
         displayName,
       });
       setEchoHint(repeated);
-
-      const judged = await waitForJudgement(convex, spellId);
-      setJudging(false);
-      setLastCast({
-        text: judged.text,
-        damage: judged.damage,
-        tier: judged.tier,
-        narration: judged.narration,
-        repeated: judged.repeated || repeated,
-        elements: judged.elements,
-      });
-
-      const el = judged.elements[0] ?? null;
-      setFxElement(el);
-      setCasting(true);
-      const big =
-        judged.tier === "epic" ||
-        judged.tier === "legendary" ||
-        judged.tier === "mythic";
-      playSound(big ? "epic" : "cast");
-      if (big) {
-        setShake(true);
-        window.setTimeout(() => setShake(false), 500);
-      }
-      window.setTimeout(() => {
-        setCasting(false);
-        setFxElement(null);
-      }, 700);
-
-      const nextDummy = Math.max(0, dummyHp - judged.damage);
-      setDummyHp(nextDummy);
-      pushFloat(judged.damage, "dummy");
-
-      if (nextDummy <= 0) {
-        setPhase("won");
-        setSpell("");
-        playSound("ko");
-        return;
-      }
-
-      const retaliate = 5 + Math.floor(Math.random() * 11);
-      const nextYou = Math.max(0, youHp - retaliate);
-      setYouHp(nextYou);
-      pushFloat(retaliate, "you");
-      playSound("hit");
-
-      if (nextYou <= 0) setPhase("lost");
-      setSpell("");
+      setPendingSpellId(spellId);
+      // Keep busy/judging until getSpell reports applied — never release early.
     } catch (error) {
       setCastError(errorMessage(error, CAST_FIZZLE));
       setJudging(false);
-    } finally {
       setBusy(false);
     }
   }
@@ -211,6 +204,8 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
     .filter(Boolean)
     .join(" ");
 
+  const inputLocked = busy || judging || pendingSpellId != null;
+
   return (
     <div className={shellClass}>
       <div className="cast-particles" aria-hidden />
@@ -218,7 +213,9 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
         <p className="brand">Spell Duel</p>
         <p className="tagline" data-testid="turn-label">
           Practice ·{" "}
-          {judging ? "Judging spell..." : "Type a spell. Cast. Survive."}
+          {judging || pendingSpellId
+            ? "Judging spell..."
+            : "Type a spell. Cast. Survive."}
         </p>
         {onBack ? (
           <button type="button" className="ghost-btn header-back" onClick={onBack}>
@@ -276,16 +273,20 @@ export default function DuelScreen({ onBack, displayName = "Wizard" }: Props) {
           type="text"
           autoComplete="off"
           maxLength={200}
-          placeholder={judging ? "Judging spell..." : "fire ice bolt…"}
+          placeholder={
+            judging || pendingSpellId
+              ? "Judging spell..."
+              : "fire ice bolt…"
+          }
           value={spell}
-          disabled={busy}
+          disabled={inputLocked}
           onChange={(e) => setSpell(e.target.value)}
         />
         <button
           type="submit"
           className="cast-btn"
           data-testid="cast-button"
-          disabled={busy || !spell.trim()}
+          disabled={inputLocked || !spell.trim()}
         >
           Cast
         </button>

@@ -1,19 +1,16 @@
 /**
- * Judge preview against a live Convex deployment.
+ * Judge preview against a live Convex deployment (internalAction via CLI).
  * Requires CONVEX_URL (never reads .env files).
  * Run: CONVEX_URL=https://….convex.cloud node scripts/check-judge.mts
  */
 import assert from "node:assert/strict";
-import { ConvexHttpClient } from "convex/browser";
-import { api } from "../convex/_generated/api.js";
+import { spawnSync } from "node:child_process";
 
 const url = process.env.CONVEX_URL?.trim();
 if (!url) {
   console.log("check-judge: skipped (CONVEX_URL unset)");
   process.exit(0);
 }
-
-const client = new ConvexHttpClient(url);
 
 type Preview = {
   tier: string;
@@ -22,6 +19,32 @@ type Preview = {
   engine?: string;
   fromCache?: boolean;
 };
+
+function previewSpell(text: string, casterName: string): Preview {
+  const argsJson = JSON.stringify({ text, casterName });
+  const result = spawnSync(
+    "npx",
+    ["convex", "run", "judge:previewSpell", argsJson],
+    {
+      encoding: "utf8",
+      env: process.env,
+      cwd: new URL("..", import.meta.url).pathname,
+    },
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `convex run failed (${result.status}): ${result.stderr || result.stdout}`,
+    );
+  }
+  const out = (result.stdout || "").trim();
+  // CLI may print logs before the JSON object — take the last {...} block.
+  const start = out.lastIndexOf("{");
+  const end = out.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    throw new Error(`No JSON in convex run output: ${out}`);
+  }
+  return JSON.parse(out.slice(start, end + 1)) as Preview;
+}
 
 const spells = [
   {
@@ -78,11 +101,7 @@ console.log("| spell | tier | damage | narration |");
 console.log("| --- | --- | --- | --- |");
 
 for (const sample of spells) {
-  const result = (await client.action(api.judge.previewSpell, {
-    text: sample.text,
-    casterName: "Charan",
-    skipCache: true,
-  })) as Preview;
+  const result = previewSpell(sample.text, "Charan");
 
   assert.ok(result.narration?.length > 0, "narration required");
   assert.ok(

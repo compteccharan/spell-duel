@@ -1,14 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-
-const tierValidator = v.union(
-  v.literal("common"),
-  v.literal("uncommon"),
-  v.literal("rare"),
-  v.literal("epic"),
-  v.literal("legendary"),
-  v.literal("mythic"),
-);
+import { tierValidator } from "./lib/tiers";
 
 const spellStatusValidator = v.union(
   v.literal("pending"),
@@ -62,11 +54,15 @@ export default defineSchema({
     turnCounter: v.optional(v.number()),
     /** Spell currently awaiting AI judgement; locks casting. */
     pendingCastId: v.optional(v.id("spells")),
+    /** Consecutive turn fizzles; abandon after MAX_CONSECUTIVE_FIZZLES. */
+    consecutiveFizzles: v.optional(v.number()),
     // Legacy optional: older rows may still carry this; new duels omit it.
     firstPlayerId: v.optional(v.id("players")),
     winnerId: v.optional(v.id("players")),
     // Optional so pre-existing finished rows remain valid.
-    endReason: v.optional(v.union(v.literal("ko"), v.literal("forfeit"))),
+    endReason: v.optional(
+      v.union(v.literal("ko"), v.literal("forfeit"), v.literal("abandoned")),
+    ),
     startedAt: v.number(),
     endedAt: v.optional(v.number()),
   })
@@ -84,6 +80,10 @@ export default defineSchema({
     status: v.optional(spellStatusValidator),
     tier: v.optional(tierValidator),
     narration: v.optional(v.string()),
+    /** Display name for practice casts (no players row). */
+    casterName: v.optional(v.string()),
+    /** Guest id for LLM rate-limit buckets (practice + rooms). */
+    guestId: v.optional(v.string()),
     multiplier: v.optional(v.number()),
     elements: v.optional(v.array(v.string())),
     /** Time from turn start (or previous apply) to this cast, ms. */
@@ -107,4 +107,11 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_normalizedKey", ["normalizedKey"]),
+
+  /** Fixed-window rate limits for LLM judge calls (guest + global). */
+  rateLimits: defineTable({
+    key: v.string(),
+    windowStart: v.number(),
+    count: v.number(),
+  }).index("by_key", ["key"]),
 });

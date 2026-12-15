@@ -1,35 +1,35 @@
 "use node";
 
-import { action, internalAction } from "./_generated/server";
+import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { z } from "zod";
+import { Agent } from "@mastra/core/agent";
+import { GoogleGenAI } from "@google/genai";
 import {
+  TIERS,
   type Tier,
+  bandDamage,
   clampTier,
   fallbackNarration,
   fillNarrationTemplate,
+  finalJudgedDamage,
   injectionCapTier,
   isTier,
   sanitizeNarration,
   tierFromBaseDamage,
 } from "./lib/tiers";
-import { echoKey } from "./lib/scoring";
+import { baseDamage, echoKey } from "./lib/scoring";
 
-const JUDGE_TIMEOUT_MS = 6_000;
+/** Overall wall-clock budget for Mastra + GenAI before local fallback. */
+const JUDGE_BUDGET_MS = 8_000;
+const MIN_ENGINE_MS = 400;
 /** Prefer Flash-Lite; 2.5 is closed to new keys — use 3.5 (Mastra-routed). */
 const MODEL_ID = "google/gemini-3.5-flash-lite";
 const GENAI_MODEL = "gemini-3.5-flash-lite";
 
 const judgementSchema = z.object({
-  tier: z.enum([
-    "common",
-    "uncommon",
-    "rare",
-    "epic",
-    "legendary",
-    "mythic",
-  ]),
+  tier: z.enum(TIERS),
   multiplier: z.number().min(0).max(1),
   narration: z.string().min(1).max(200),
 });
@@ -133,9 +133,9 @@ async function withTimeout<T>(
 async function judgeWithMastra(
   spellText: string,
   casterName: string,
+  timeoutMs: number,
 ): Promise<Judgement | null> {
   try {
-    const { Agent } = await import("@mastra/core/agent");
     const agent = new Agent({
       id: "spell-duel-judge",
       name: "Spell Duel Judge",
@@ -150,14 +150,14 @@ async function judgeWithMastra(
           maxOutputTokens: 220,
         },
       }),
-      JUDGE_TIMEOUT_MS,
+      timeoutMs,
     );
     const object =
       (result as { object?: unknown }).object ??
       (result as { text?: string }).text;
     return parseJudgement(object);
   } catch (err) {
-    console.error("Mastra judge failed; trying @google/genai", err);
+    console.error("Mastra judge failed; trying @google/genai if time remains", err);
     return null;
   }
 }
@@ -165,9 +165,9 @@ async function judgeWithMastra(
 async function judgeWithGoogleGenAI(
   spellText: string,
   casterName: string,
+  timeoutMs: number,
 ): Promise<Judgement | null> {
   try {
-    const { GoogleGenAI } = await import("@google/genai");
     const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     if (!apiKey) return null;
     const ai = new GoogleGenAI({ apiKey });
@@ -182,7 +182,7 @@ async function judgeWithGoogleGenAI(
           responseMimeType: "application/json",
         },
       }),
-      JUDGE_TIMEOUT_MS,
+      timeoutMs,
     );
     const text =
       typeof response.text === "string"
@@ -205,26 +205,44 @@ async function runJudge(
   spellText: string,
   casterName: string,
   base: number,
-): Promise<{ judgement: Judgement; fromCache: boolean; engine: string }> {
-  const mastra = await judgeWithMastra(spellText, casterName);
-  if (mastra) {
+  allowLlm: boolean,
+): Promise<{ judgement: Judgement; engine: string }> {
+  if (!allowLlm) {
     return {
-      judgement: applyCaps(mastra, spellText, casterName),
-      fromCache: false,
-      engine: "mastra",
+      judgement: fallbackJudgement(spellText, casterName, base),
+      engine: "fallback",
     };
   }
-  const genai = await judgeWithGoogleGenAI(spellText, casterName);
-  if (genai) {
-    return {
-      judgement: applyCaps(genai, spellText, casterName),
-      fromCache: false,
-      engine: "google-genai",
-    };
+
+  const deadline = Date.now() + JUDGE_BUDGET_MS;
+  const mastraMs = Math.max(0, deadline - Date.now());
+  if (mastraMs >= MIN_ENGINE_MS) {
+    const mastra = await judgeWithMastra(spellText, casterName, mastraMs);
+    if (mastra) {
+      return {
+        judgement: applyCaps(mastra, spellText, casterName),
+        engine: "mastra",
+      };
+    }
   }
+
+  const remaining = deadline - Date.now();
+  if (remaining >= MIN_ENGINE_MS) {
+    const genai = await judgeWithGoogleGenAI(
+      spellText,
+      casterName,
+      remaining,
+    );
+    if (genai) {
+      return {
+        judgement: applyCaps(genai, spellText, casterName),
+        engine: "google-genai",
+      };
+    }
+  }
+
   return {
     judgement: fallbackJudgement(spellText, casterName, base),
-    fromCache: false,
     engine: "fallback",
   };
 }
@@ -252,6 +270,7 @@ export const judgeCast = internalAction({
       text: string;
       status: string;
       casterName: string;
+      guestId: string | null;
       normalizedKey: string;
       baseDamage: number;
       duelId: string | null;
@@ -288,10 +307,14 @@ export const judgeCast = internalAction({
         ),
       };
     } else {
+      const budget = await ctx.runMutation(internal.judgement.consumeLlmBudget, {
+        guestId: cast.guestId ?? undefined,
+      });
       const result = await runJudge(
         cast.text,
         cast.casterName,
         cast.baseDamage,
+        budget.allowLlm,
       );
       judgement = result.judgement;
       engine = result.engine;
@@ -303,7 +326,10 @@ export const judgeCast = internalAction({
       multiplier: judgement.multiplier,
       narration: judgement.narration,
       fromCache,
-      cacheResult: fromCache || engine === "mastra" || engine === "google-genai",
+      cacheResult:
+        fromCache || engine === "mastra" || engine === "google-genai"
+          ? true
+          : false,
     });
 
     return {
@@ -318,18 +344,15 @@ export const judgeCast = internalAction({
 });
 
 /**
- * Public preview: judge a spell for tests/demos without writing duel HP.
- * May upsert the judgements cache for global rarity stats. Rate-limit-safe:
- * no room/duel mutation, short payload, cache-keyed.
+ * Internal preview for tests/demos: judge without writing duel HP or cache.
+ * Run via: npx convex run judge:previewSpell '{"text":"...","casterName":"..."}'
  */
-export const previewSpell = action({
+export const previewSpell = internalAction({
   args: {
     text: v.string(),
     casterName: v.optional(v.string()),
-    /** Test helper: bypass judgements cache (still no HP writes). */
-    skipCache: v.optional(v.boolean()),
   },
-  handler: async (ctx, args) => {
+  handler: async (_ctx, args) => {
     const text = args.text.trim().slice(0, 200);
     if (!text) {
       return {
@@ -337,58 +360,23 @@ export const previewSpell = action({
         damage: 5,
         narration: "Wizard cast nothing at all",
         engine: "fallback",
+        fromCache: false,
       };
     }
     const casterName = (args.casterName?.trim() || "Wizard").slice(0, 40);
     const normalizedKey = echoKey(text);
+    const baseApprox = baseDamage(text).damage;
 
-    const cached = args.skipCache
-      ? null
-      : await ctx.runQuery(internal.judgement.getCachedJudgement, {
-          normalizedKey,
-        });
-    let judgement: Judgement;
-    let engine = "fallback";
-    let fromCache = false;
+    // Preview never reads or writes the shared judgements cache.
+    const result = await runJudge(text, casterName, baseApprox, true);
+    const judgement = result.judgement;
+    const engine = result.engine;
 
-    if (cached) {
-      fromCache = true;
-      engine = "cache";
-      let tier = cached.tier as Tier;
-      const inj = injectionCapTier(text);
-      if (inj) tier = clampTier(tier, inj);
-      judgement = {
-        tier,
-        multiplier: cached.multiplier,
-        narration: fillNarrationTemplate(cached.narrationTemplate, casterName),
-      };
-    } else {
-      const { baseDamage } = await import("./lib/scoring");
-      const baseApprox = baseDamage(text).damage;
-      const result = await runJudge(text, casterName, baseApprox);
-      judgement = result.judgement;
-      engine = result.engine;
-      if (engine === "mastra" || engine === "google-genai") {
-        const { narrationTemplateFromLine } = await import("./lib/tiers");
-        await ctx.runMutation(internal.judgement.recordPreviewCache, {
-          normalizedKey,
-          tier: judgement.tier,
-          multiplier: judgement.multiplier,
-          narrationTemplate: narrationTemplateFromLine(
-            judgement.narration,
-            casterName,
-          ),
-        });
-      }
-    }
-
-    const { bandDamage, finalJudgedDamage } = await import("./lib/tiers");
     const damage = finalJudgedDamage({
       tier: judgement.tier,
       multiplier: judgement.multiplier,
       baseDamage: bandDamage(judgement.tier, 0),
       repeated: false,
-      priorSameKeyCount: 0,
       priorEpicPlusSameKey: 0,
       priorMythicSameKey: 0,
     });
@@ -399,7 +387,7 @@ export const previewSpell = action({
       damage,
       narration: judgement.narration,
       engine,
-      fromCache,
+      fromCache: false,
       normalizedKey,
     };
   },
