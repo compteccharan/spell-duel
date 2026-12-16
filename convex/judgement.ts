@@ -12,17 +12,15 @@ import { cacheKey, elementsForSpell } from "./lib/scoring";
 import {
   type Tier,
   DEFAULT_OPPONENT_NAME,
-  clampTier,
   fallbackNarration,
+  fallbackTierForSpell,
   fillNarrationTemplate,
   finalJudgedDamage,
-  injectionCapTier,
   isEpicPlus,
   isTier,
   narrationWithNamePlaceholders,
   sanitizeNarration,
   sanitizeOpponentName,
-  tierFromBaseDamage,
   tierValidator,
   toCacheNarrationTemplate,
 } from "./lib/tiers";
@@ -127,6 +125,12 @@ export const getCastContext = internalQuery({
       spell.playerId,
     );
 
+    let forceLocalJudge = false;
+    if (spell.duelId) {
+      const duel = await ctx.db.get(spell.duelId);
+      forceLocalJudge = duel?.forceLocalJudge === true;
+    }
+
     const normalizedKey = spell.normalizedKey || cacheKey(spell.text);
     const cached =
       normalizedKey === ""
@@ -151,6 +155,8 @@ export const getCastContext = internalQuery({
       isAiCaster,
       /** Budget decision preserved from runAiTurn for AI casters. */
       allowLlm: spell.allowLlm === true,
+      /** Test-only duel flag: local judge, no Gemini. */
+      forceLocalJudge,
       normalizedKey,
       baseDamage: spell.baseDamage ?? spell.damage,
       duelId: spell.duelId ?? null,
@@ -213,6 +219,24 @@ async function antiFarmCounts(
     priorEpicPlusSameKey,
     priorMythicSameKey,
   };
+}
+
+/** Cache hit: count another cast without touching tier or narration. */
+async function bumpJudgementTimesCast(
+  ctx: MutationCtx,
+  normalizedKey: string,
+) {
+  const existing = await ctx.db
+    .query("judgements")
+    .withIndex("by_normalizedKey", (q) =>
+      q.eq("normalizedKey", normalizedKey),
+    )
+    .unique();
+  if (!existing) return;
+  await ctx.db.patch(existing._id, {
+    timesCast: existing.timesCast + 1,
+    updatedAt: Date.now(),
+  });
 }
 
 /** Insert-only judgements cache: never overwrite tier/narration once set. */
@@ -388,12 +412,16 @@ async function applyJudgementCore(ctx: MutationCtx, args: ApplyArgs) {
     args.cacheResult === true &&
     normalizedKey !== "" &&
     cacheTemplate != null;
-  if (shouldCache) {
+  // Memory-aware cache hits still count (timesCast) but must not replace the
+  // shared generic template with personal narration.
+  if (args.fromCache && args.memoryAware && normalizedKey !== "") {
+    await bumpJudgementTimesCast(ctx, normalizedKey);
+  } else if (shouldCache) {
     await insertJudgementCache(ctx, {
       normalizedKey,
       tier,
       multiplier,
-      narrationTemplate: cacheTemplate,
+      narrationTemplate: cacheTemplate!,
     });
   }
 
@@ -556,11 +584,14 @@ export const watchdogPendingCast = internalMutation({
       spell.playerId,
     );
     const base = spell.baseDamage ?? spell.damage;
-    let tier = tierFromBaseDamage(base);
-    const inj = injectionCapTier(spell.text);
-    if (inj) tier = clampTier(tier, inj);
+    const tier = fallbackTierForSpell(spell.text, base);
     const multiplier = 0.45;
-    const narration = fallbackNarration(tier, casterName, opponentName);
+    const narration = fallbackNarration(
+      tier,
+      casterName,
+      opponentName,
+      spell.text,
+    );
 
     return await applyJudgementCore(ctx, {
       spellId: args.spellId,

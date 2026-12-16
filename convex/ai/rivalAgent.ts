@@ -8,6 +8,7 @@ import { z } from "zod";
 import { Agent } from "@mastra/core/agent";
 import { GoogleGenAI } from "@google/genai";
 import { MODEL_ID, GENAI_MODEL, withTimeout } from "./model";
+import { classifyLlmError, type LlmFailureKind } from "../lib/llmErrors";
 import {
   type AiDifficulty,
   type AiRival,
@@ -107,12 +108,14 @@ export function sanitizeRivalOutput(
   return { taunt, spell };
 }
 
+type RivalCall = { value: RivalOutput | null; failure: LlmFailureKind | null };
+
 async function generateWithMastra(
   rival: AiRival,
   difficulty: AiDifficulty,
   prompt: string,
   timeoutMs: number,
-): Promise<RivalOutput | null> {
+): Promise<RivalCall> {
   try {
     const agent = new Agent({
       id: `spell-duel-rival-${rival.key}`,
@@ -133,10 +136,12 @@ async function generateWithMastra(
     const object =
       (result as { object?: unknown }).object ??
       (result as { text?: string }).text;
-    return sanitizeRivalOutput(parseRivalOutput(object));
+    return {
+      value: sanitizeRivalOutput(parseRivalOutput(object)),
+      failure: null,
+    };
   } catch (err) {
-    console.error("Mastra rival agent failed", err);
-    return null;
+    return { value: null, failure: classifyLlmError(err) };
   }
 }
 
@@ -145,10 +150,10 @@ async function generateWithGoogleGenAI(
   difficulty: AiDifficulty,
   prompt: string,
   timeoutMs: number,
-): Promise<RivalOutput | null> {
+): Promise<RivalCall> {
   try {
     const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    if (!apiKey) return null;
+    if (!apiKey) return { value: null, failure: null };
     const ai = new GoogleGenAI({ apiKey });
     const response = await withTimeout(
       ai.models.generateContent({
@@ -173,10 +178,12 @@ async function generateWithGoogleGenAI(
                 .join("") ?? "",
             )
           : "";
-    return sanitizeRivalOutput(parseRivalOutput(text));
+    return {
+      value: sanitizeRivalOutput(parseRivalOutput(text)),
+      failure: null,
+    };
   } catch (err) {
-    console.error("@google/genai rival failed", err);
-    return null;
+    return { value: null, failure: classifyLlmError(err) };
   }
 }
 
@@ -198,14 +205,23 @@ export type RivalGenerateArgs = {
  */
 export async function generateRivalCast(
   args: RivalGenerateArgs,
-): Promise<{ output: RivalOutput; engine: string }> {
+): Promise<{
+  output: RivalOutput;
+  engine: string;
+  failure: LlmFailureKind | null;
+}> {
   const fallback: RivalOutput = {
     taunt: cannedTaunt(args.difficulty),
     spell: args.fallbackSpell,
   };
+  const local = (failure: LlmFailureKind | null = null) => ({
+    output: fallback,
+    engine: "fallback" as const,
+    failure,
+  });
 
   if (args.forceFailure || !args.allowLlm) {
-    return { output: fallback, engine: "fallback" };
+    return local();
   }
 
   const prompt = buildUserPrompt({
@@ -224,7 +240,10 @@ export async function generateRivalCast(
       prompt,
       mastraMs,
     );
-    if (mastra) return { output: mastra, engine: "mastra" };
+    if (mastra.value) {
+      return { output: mastra.value, engine: "mastra", failure: null };
+    }
+    if (mastra.failure) return local(mastra.failure);
   }
 
   const remaining = deadline - Date.now();
@@ -235,8 +254,11 @@ export async function generateRivalCast(
       prompt,
       remaining,
     );
-    if (genai) return { output: genai, engine: "google-genai" };
+    if (genai.value) {
+      return { output: genai.value, engine: "google-genai", failure: null };
+    }
+    if (genai.failure) return local(genai.failure);
   }
 
-  return { output: fallback, engine: "fallback" };
+  return local();
 }

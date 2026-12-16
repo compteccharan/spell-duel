@@ -8,6 +8,13 @@ export const RECALL_LIMIT = 4;
 export const RECALL_TIMEOUT_MS = 1_500;
 /** Max deleted guest player namespaces to search after merge. */
 export const MERGED_GUEST_NAMESPACE_LIMIT = 4;
+/**
+ * Deterministic narration returned when judgeCast is called with the
+ * internal test flag stubPersonalize. Never used in production play.
+ */
+export const STUB_MEMORY_NARRATION =
+  "{caster} grinned, recalling an old duel, and struck {opponent}";
+
 export const MEMORY_TAG_PREFIX = "spell-duel:player:";
 export const MEMORY_TEST_TAG_PREFIX = "spell-duel:test:";
 

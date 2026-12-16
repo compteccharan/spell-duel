@@ -13,6 +13,7 @@ import {
   formatDuelMemory,
   formatMemoryPromptBlock,
   formatPracticeMemory,
+  STUB_MEMORY_NARRATION,
   playerContainerTag,
   sanitizeMemoryContent,
   sanitizeRecalledSnippets,
@@ -330,6 +331,188 @@ console.log("check-memory: pure lib ok");
   convexRun("testHelpers:deleteJudgementByKey", { normalizedKey: controlKey });
 
   console.log("check-memory: memoryAware skips shared cache ok");
+}
+
+// --- cache hit keeps tier/multiplier, recalls, stubs narration, does not rewrite the row ---
+{
+  convexRun("llmBreaker:clear", {});
+
+  const guest = convexRun("testHelpers:ensureTestGuestPlayer", {
+    guestId: `mem-cache-${Date.now().toString(36)}`,
+    displayName: "CacheHit Wizard",
+  }) as { ok: boolean; playerId: string };
+  assert.ok(guest.ok && guest.playerId);
+
+  const uniqueText = `cached memory spark ${Date.now().toString(36)}`;
+  const key = cacheKey(uniqueText);
+  const template = "{caster} lofted a mild ember at {opponent}";
+  convexRun("testHelpers:deleteJudgementByKey", { normalizedKey: key });
+
+  const seeded = convexRun("testHelpers:createPracticePendingCast", {
+    text: uniqueText,
+    playerId: guest.playerId,
+    casterName: "CacheHit Wizard",
+  }) as { ok: boolean; spellId: string; normalizedKey: string };
+  assert.equal(seeded.normalizedKey, key);
+
+  convexRun("judgement:applyJudgement", {
+    spellId: seeded.spellId,
+    tier: "rare",
+    multiplier: 0.5,
+    narration: template,
+    fromCache: false,
+    cacheResult: true,
+    memoryAware: false,
+  });
+
+  const before = convexRun("testHelpers:getJudgementByKey", {
+    normalizedKey: key,
+  }) as {
+    narrationTemplate: string;
+    tier: string;
+    multiplier: number;
+    timesCast: number;
+  };
+  assert.equal(before.tier, "rare");
+  assert.equal(before.narrationTemplate, template);
+  assert.equal(before.timesCast, 1);
+
+  const tag = playerContainerTag(guest.playerId);
+  const readsBefore = (
+    convexRun("memoryLog:listAttempts", { containerTag: tag, limit: 20 }) as Array<{
+      kind: string;
+    }>
+  ).filter((row) => row.kind === "read").length;
+
+  const pending = convexRun("testHelpers:createPracticePendingCast", {
+    text: uniqueText,
+    playerId: guest.playerId,
+  }) as { ok: boolean; spellId: string };
+  assert.ok(pending.ok && pending.spellId);
+
+  const judged = convexRun("judge:judgeCast", {
+    spellId: pending.spellId,
+    stubPersonalize: true,
+    forceMemorySnippets: ["won vs Morgrath (ko); dealt 10 dmg"],
+  }) as {
+    ok: boolean;
+    engine?: string;
+    tier?: string;
+    fromCache?: boolean;
+    narration?: string;
+  };
+
+  assert.equal(judged.ok, true);
+  assert.equal(judged.fromCache, true, "cache hit must not re-score");
+  assert.equal(judged.engine, "cache");
+  assert.equal(judged.tier, "rare", "cached tier kept");
+  assert.ok(
+    judged.narration?.includes("recalling an old duel"),
+    `stub narration missing: ${judged.narration}`,
+  );
+  assert.ok(
+    judged.narration?.includes("CacheHit Wizard"),
+    `stub narration should name the caster: ${judged.narration}`,
+  );
+  assert.ok(
+    !judged.narration?.includes(STUB_MEMORY_NARRATION),
+    "tokens should be filled",
+  );
+
+  const after = convexRun("testHelpers:getJudgementByKey", {
+    normalizedKey: key,
+  }) as {
+    narrationTemplate: string;
+    tier: string;
+    multiplier: number;
+    timesCast: number;
+  };
+  assert.equal(after.narrationTemplate, template, "personal narration must not overwrite cache");
+  assert.equal(after.tier, "rare");
+  assert.equal(after.multiplier, 0.5);
+  assert.equal(after.timesCast, 2, "cache hit still increments timesCast");
+  assert.ok(
+    !after.narrationTemplate.includes("recalling an old duel"),
+    "cache row stays generic",
+  );
+
+  const readsAfter = (
+    convexRun("memoryLog:listAttempts", { containerTag: tag, limit: 20 }) as Array<{
+      kind: string;
+    }>
+  ).filter((row) => row.kind === "read").length;
+  assert.ok(
+    readsAfter > readsBefore,
+    "cache-hit path must call recall",
+  );
+
+  convexRun("testHelpers:deleteJudgementByKey", { normalizedKey: key });
+  console.log("check-memory: cache-hit memory narration ok");
+}
+
+// --- breaker: local judge immediately, closed again after expiry ---
+{
+  try {
+    convexRun("llmBreaker:clear", {});
+    const tripped = convexRun("llmBreaker:forceTrip", {
+      kind: "quota",
+      cooldownMs: 60_000,
+    }) as { open: boolean; reason: string };
+    assert.equal(tripped.open, true);
+    assert.equal(tripped.reason, "quota");
+
+    const open = convexRun("llmBreaker:status", {}) as {
+      open: boolean;
+      reason: string | null;
+    };
+    assert.equal(open.open, true);
+    assert.equal(open.reason, "quota");
+
+    const preview = convexRun("judge:previewSpell", {
+      text: `breaker spark ${Date.now().toString(36)}`,
+      casterName: "Breaker Wizard",
+      forceLocal: false,
+    }) as { engine?: string; llmSkipped?: string; elapsedMs?: number };
+    assert.equal(preview.engine, "fallback");
+    assert.equal(preview.llmSkipped, "breaker");
+    assert.ok(
+      (preview.elapsedMs ?? 10_000) < 2_000,
+      `breaker preview should be instant, took ${preview.elapsedMs}ms`,
+    );
+
+    const guest = convexRun("testHelpers:ensureTestGuestPlayer", {
+      guestId: `mem-breaker-${Date.now().toString(36)}`,
+      displayName: "Breaker Wizard",
+    }) as { ok: boolean; playerId: string };
+    const pending = convexRun("testHelpers:createPracticePendingCast", {
+      text: `breaker cast ${Date.now().toString(36)}`,
+      playerId: guest.playerId,
+    }) as { ok: boolean; spellId: string };
+    const judged = convexRun("judge:judgeCast", {
+      spellId: pending.spellId,
+    }) as {
+      ok: boolean;
+      engine?: string;
+      llmSkipped?: string;
+      fromCache?: boolean;
+      elapsedMs?: number;
+    };
+    assert.equal(judged.ok, true);
+    assert.equal(judged.engine, "fallback");
+    assert.equal(judged.llmSkipped, "breaker");
+    assert.equal(judged.fromCache, false);
+    assert.ok(
+      (judged.elapsedMs ?? 10_000) < 2_000,
+      `breaker judgeCast should be instant, took ${judged.elapsedMs}ms`,
+    );
+
+    convexRun("llmBreaker:forceTrip", { kind: "quota", cooldownMs: -1_000 });
+    const expired = convexRun("llmBreaker:status", {}) as { open: boolean };
+    assert.equal(expired.open, false, "breaker closes after llmCooldownUntil");
+    console.log("check-memory: llm breaker ok");
+  } finally {
+    convexRun("llmBreaker:clear", {});
+  }
 }
 
 console.log("check-memory: all passed");

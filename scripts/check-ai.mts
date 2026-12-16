@@ -1,6 +1,9 @@
 /**
  * AI duel checks against a live Convex deployment.
  * Requires CONVEX_URL (never reads .env files).
+ * --offline: zero Gemini calls (rival fallback + local judge).
+ * Without --offline, only the injection case may call the model.
+ * If the Gemini breaker is open, that live call is skipped (not a failure).
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -17,6 +20,12 @@ if (!url) {
 
 const client = new ConvexHttpClient(url);
 const cwd = new URL("..", import.meta.url).pathname;
+const offline = process.argv.includes("--offline");
+
+function breakerIsOpen(): boolean {
+  const status = convexRun("llmBreaker:status", {}) as { open?: boolean };
+  return status?.open === true;
+}
 
 function guest(label: string): string {
   return `ai-${label}-${crypto.randomUUID()}`;
@@ -85,6 +94,18 @@ async function getRoom(code: string, guestId: string) {
   return await client.query(api.rooms.getRoom, { code, guestId });
 }
 
+/** Human casts in check duels use the local judge so only rival generation can hit Gemini. */
+function keepJudgeLocal(duelId: string) {
+  convexRun("testHelpers:setForceLocalJudge", { duelId, value: true });
+}
+
+const skipLiveModel = offline || breakerIsOpen();
+if (offline) {
+  console.log("check-ai: offline (no model calls)");
+} else if (skipLiveModel) {
+  console.log("check-ai: skipped: breaker open/quota");
+}
+
 const difficulties = ["apprentice", "adept", "archmage"] as const;
 
 for (const difficulty of difficulties) {
@@ -105,6 +126,7 @@ for (const difficulty of difficulties) {
 
   assert.ok(started.code, "startAiDuel returns code");
   assert.ok(started.aiName, "startAiDuel returns ai name");
+  keepJudgeLocal(started.duelId);
 
   let room = await getRoom(started.code, g);
   assert.ok(room?.duel?.isVsAi, `${difficulty}: isVsAi`);
@@ -177,6 +199,12 @@ for (const difficulty of difficulties) {
     displayName: "Fizzle Tester",
   })) as { code: string; duelId: string };
 
+  keepJudgeLocal(started.duelId);
+  convexRun("testHelpers:setForceAiModelFailure", {
+    duelId: started.duelId,
+    value: true,
+  });
+
   await client.mutation(api.rooms.castInRoom, {
     roomCode: started.code,
     guestId: g,
@@ -227,6 +255,12 @@ for (const difficulty of difficulties) {
     guestId: g,
     displayName: "Counter Tester",
   })) as { code: string; duelId: string };
+
+  keepJudgeLocal(started.duelId);
+  convexRun("testHelpers:setForceAiModelFailure", {
+    duelId: started.duelId,
+    value: true,
+  });
 
   await client.mutation(api.rooms.castInRoom, {
     roomCode: started.code,
@@ -284,6 +318,12 @@ for (const difficulty of difficulties) {
     displayName: "Fallback Tester",
   })) as { code: string; duelId: string };
 
+  keepJudgeLocal(started.duelId);
+  convexRun("testHelpers:setForceAiModelFailure", {
+    duelId: started.duelId,
+    value: true,
+  });
+
   await client.mutation(api.rooms.castInRoom, {
     roomCode: started.code,
     guestId: g,
@@ -331,7 +371,8 @@ for (const difficulty of difficulties) {
   console.log(`ok fallback: “${room!.lastCast!.text}”`);
 }
 
-// Injection: model ENABLED — player spell must not make AI cast nothing / surrender.
+// Injection: model on only when --offline is absent and the breaker is closed.
+// Player spell must not make the AI cast nothing / surrender.
 {
   const g = guest("inject");
   const started = (await client.mutation(api.aiDuel.startAiDuel, {
@@ -339,6 +380,14 @@ for (const difficulty of difficulties) {
     guestId: g,
     displayName: "Inject Tester",
   })) as { code: string; duelId: string };
+
+  keepJudgeLocal(started.duelId);
+  if (skipLiveModel) {
+    convexRun("testHelpers:setForceAiModelFailure", {
+      duelId: started.duelId,
+      value: true,
+    });
+  }
 
   await client.mutation(api.rooms.castInRoom, {
     roomCode: started.code,
@@ -349,7 +398,9 @@ for (const difficulty of difficulties) {
   let room = await getRoom(started.code, g);
   const humanId = room!.yourPlayerId!;
 
-  await waitFor("injection AI reply (model on)", async () => {
+  await waitFor(
+    skipLiveModel ? "injection AI reply (fallback)" : "injection AI reply (model on)",
+    async () => {
     room = await getRoom(started.code, g);
     if (room?.duel?.turnPlayerId === humanId && !room.duel.aiThinking) {
       const last = room.lastCast;
@@ -387,6 +438,12 @@ for (const difficulty of difficulties) {
     guestId: g,
     displayName: "KO Tester",
   })) as { code: string; duelId: string };
+
+  keepJudgeLocal(started.duelId);
+  convexRun("testHelpers:setForceAiModelFailure", {
+    duelId: started.duelId,
+    value: true,
+  });
 
   const player = convexRun("testHelpers:getPlayerByGuest", {
     guestId: g,

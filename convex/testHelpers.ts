@@ -403,6 +403,19 @@ export const seedAppliedSpell = internalMutation({
   },
 });
 
+/** Test-only: human casts in this duel use the local judge (no Gemini). */
+export const setForceLocalJudge = internalMutation({
+  args: { duelId: v.id("duels"), value: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const duel = await ctx.db.get(args.duelId);
+    if (!duel) return { ok: false as const };
+    await ctx.db.patch(args.duelId, {
+      forceLocalJudge: args.value !== false,
+    });
+    return { ok: true as const };
+  },
+});
+
 /** Test-only: force the next AI turn onto the fallback path. */
 export const setForceAiModelFailure = internalMutation({
   args: { duelId: v.id("duels"), value: v.optional(v.boolean()) },
