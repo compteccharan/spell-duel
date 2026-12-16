@@ -1,0 +1,30 @@
+Read AGENTS.md first. Fix ALL of these open Entire Trail #24 findings on this branch (session 10) in one pass:
+
+[01M9Z032524S]
+Severity:  low
+Location: convex/llmBreaker.ts:95-134
+
+The test-only `forceTrip` and `clear` mutations are in the production `llmBreaker` module, although the repo keeps test hooks in `convex/testHelpers.ts`. `check-memory` calls `llmBreaker:clear` against the live deployment's single global row. Running the check during a real quota cooldown therefore wipes it and sends traffic back to a 429ing Gemini. Move these hooks to `testHelpers`, and avoid clearing a real open breaker in checks.
+[01M9Z0324J4T]
+Severity:  low
+Location: scripts/check-memory.mts:391-420
+
+The cache-hit memory test passes `stubPersonalize: true`, which skips `consumeLlmBudget`, `personalizeNarrationWithMemory`, the breaker check inside it, and the cached-template rewrite prompt. The new production branch, where a budget is spent and the cached template is personalized, is never exercised. Only a test-only stub string is checked. The `!narration.includes(STUB_MEMORY_NARRATION)` assertion can't fail once the narration contains a name, so it proves nothing.
+[01M9Z0323ZHT]
+Severity:  low
+Location: convex/judge.ts:547-553
+
+On a human cache hit, `snippetsForCast` runs Supermemory recall, which can take up to about 1.5s, before checking `!denyModel`. While the breaker is open or a local judge is forced, every cached cast pays that latency and the snippets are thrown away. `snippetsForCast` also always runs real recall even when `forceMemorySnippets` overrides the result. Check `denyModel` before recalling, and skip recall when override snippets are supplied.
+[01M9Z0323HNW]
+Severity:  low
+Location: convex/judge.ts:142
+
+The `console.error` calls in `generateWithMastra` and `generateWithGoogleGenAI` (and in the rival equivalents) were removed. Failures are now only visible as one warning when the breaker newly opens, and errors that classify as `null` are not logged at all. `StructuredEngineOpts.logLabel` is still set but no longer read, so it is dead. Keep a short per-failure log line that uses `logLabel`, or remove the field.
+[01M9Z032300S]
+Severity:  medium
+Location: convex/judge.ts:302-305
+
+When Mastra fails with any non-timeout error, `runJudge` trips the breaker and returns `local()`, so `@google/genai` never runs. `personalizeNarrationWithMemory` (`convex/judge.ts` ~L380) and `generateRivalCast` (`convex/ai/rivalAgent.ts` L246) do the same. Before this change, GenAI was the fallback for exactly these Mastra errors. Now a Mastra-specific bug or SDK error sends every player to the canned judge and opens a 1-minute global cooldown. Only short-circuit on `quota`, and let `error` failures still try GenAI.
+
+Guidance: only short-circuit to local on quota/429 (trip 10-min breaker); for other Mastra errors still try @google/genai, and only trip the 1-minute breaker if BOTH engines fail (same for memory narration and rival generation). Keep a short one-line per-failure log using logLabel (no stack dumps, no secrets). Move breaker test hooks to testHelpers.ts and make checks never clear a real open breaker (only clear rows they tripped themselves, e.g. tests use a separate test breaker key or record/restore state). Check denyModel before recall on cache hits and skip recall when override snippets are given. Make the cache-hit test exercise the real production branch up to the model call: stub only the final model call (internal test flag that replaces the engine call result) so budget consumption, breaker check and the cached-template rewrite prompt run, and assert something meaningful (e.g. budget row incremented, stub text present, cache row unchanged). No live Gemini calls in tests.
+Then run npx convex dev --once, npm run build, check-lib, check-memory, check-judge --offline, check-ai --offline, check-room-flow (CONVEX_URL in env; never read .env files). Report per-finding changes. Rules: don't read/print .env or secrets, don't commit or push, don't touch .cursor/hooks.json or .entire/, no prod deploy, no follow-up questions.
