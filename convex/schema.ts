@@ -123,6 +123,11 @@ export default defineSchema({
      * Never set from client mutations.
      */
     forceAiFizzle: v.optional(v.boolean()),
+    /**
+     * Test-only: human casts in this duel use the local judge (no Gemini).
+     * Never set from client mutations.
+     */
+    forceLocalJudge: v.optional(v.boolean()),
     status: v.union(v.literal("active"), v.literal("finished")),
     player1Hp: v.number(),
     player2Hp: v.number(),
@@ -210,6 +215,18 @@ export default defineSchema({
     key: v.string(),
     windowStart: v.number(),
     count: v.number(),
+  }).index("by_key", ["key"]),
+
+  /**
+   * Global Gemini circuit breaker. One row (key "global").
+   * While llmCooldownUntil is in the future, judge / rivals / memory narration
+   * skip the model and use local fallbacks.
+   */
+  llmBreaker: defineTable({
+    key: v.string(),
+    llmCooldownUntil: v.number(),
+    reason: v.union(v.literal("quota"), v.literal("error")),
+    trippedAt: v.number(),
   }).index("by_key", ["key"]),
 
   /** Per-player match log for profile (last 10 queried by endedAt). */

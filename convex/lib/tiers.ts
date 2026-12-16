@@ -3,6 +3,7 @@ import {
   CROSS_CAST_PENALTY,
   MAX_HIT,
   MIN_DAMAGE,
+  elementsForSpell,
 } from "./scoring.ts";
 import { TIERS, type Tier, normTier } from "./tierList.ts";
 
@@ -41,31 +42,71 @@ export const DEFAULT_OPPONENT_NAME = "the Dummy";
 
 const FALLBACK_NARRATION: Record<Tier, readonly string[]> = {
   common: [
-    `${CASTER_TOKEN} cast an unbelievably lame spark that fizzled into awkward silence`,
-    `${CASTER_TOKEN} mumbled a half-spell that barely singed the floorboards`,
+    `${CASTER_TOKEN} cast an unbelievably lame spark that fizzled into awkward silence before ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} mumbled a half-spell that barely singed the boards under ${OPPONENT_TOKEN}`,
     `${CASTER_TOKEN} lofted a sad little puff that ${OPPONENT_TOKEN} yawned at`,
+    `${CASTER_TOKEN} hiccuped a timid flicker ${OPPONENT_TOKEN} brushed off like dust`,
+    `${CASTER_TOKEN} offered ${OPPONENT_TOKEN} a spark so mild the arena lights stayed on`,
   ],
   uncommon: [
     `${CASTER_TOKEN} whipped up a tidy cantrip that clipped ${OPPONENT_TOKEN}'s cloak`,
-    `${CASTER_TOKEN} landed a cheeky jab of magic — not fancy, but it stung`,
+    `${CASTER_TOKEN} landed a cheeky jab of magic that made ${OPPONENT_TOKEN} hop`,
+    `${CASTER_TOKEN} flicked a bright dart that nicked ${OPPONENT_TOKEN} and sizzled out`,
+    `${CASTER_TOKEN} spun a simple ward-break that nudged ${OPPONENT_TOKEN} off balance`,
+    `${CASTER_TOKEN} tossed a neat little hex ${OPPONENT_TOKEN} felt in the ribs`,
   ],
   rare: [
     `${CASTER_TOKEN} threaded a sharp weave of power that forced ${OPPONENT_TOKEN} to stumble`,
-    `${CASTER_TOKEN} cracked a bright volley that lit the arena`,
+    `${CASTER_TOKEN} cracked a bright volley that lit the arena around ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} braided two elements into a lance that shoved ${OPPONENT_TOKEN} back`,
+    `${CASTER_TOKEN} carved a glowing arc that snapped across ${OPPONENT_TOKEN}'s guard`,
+    `${CASTER_TOKEN} hammered a crafted strike that rang the floor under ${OPPONENT_TOKEN}`,
   ],
   epic: [
     `${CASTER_TOKEN} unleashed a roaring cascade that shook ${OPPONENT_TOKEN}'s stance`,
-    `${CASTER_TOKEN} summoned a storm-laced strike that tore across the floor`,
+    `${CASTER_TOKEN} summoned a storm-laced strike that tore across the floor toward ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} opened a dark well of power and hurled it straight at ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} called a malevolent surge that bent the air around ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} dropped a roaring cataclysm-spark that staggered ${OPPONENT_TOKEN}`,
   ],
   legendary: [
     `${CASTER_TOKEN} called down blazing glory that made ${OPPONENT_TOKEN} gasp`,
-    `${CASTER_TOKEN} forged a legendary lance of light that nearly ended it`,
+    `${CASTER_TOKEN} forged a legendary lance of light that nearly ended ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} split the arena sky and drove the blast into ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} named a calamity aloud and the shockwave found ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} raised a crown of fire that pinned ${OPPONENT_TOKEN} in the spotlight`,
   ],
   mythic: [
-    `${CASTER_TOKEN} tore open mythic fury that threatened to rewrite the duel`,
+    `${CASTER_TOKEN} tore open mythic fury that threatened to rewrite ${OPPONENT_TOKEN}'s side of the duel`,
     `${CASTER_TOKEN} summoned the raging thunder to decimate ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} cracked reality a finger-width and poured it over ${OPPONENT_TOKEN}`,
+    `${CASTER_TOKEN} spoke a last-word spell that made ${OPPONENT_TOKEN}'s shadow flinch`,
+    `${CASTER_TOKEN} unwound a world-ending note aimed squarely at ${OPPONENT_TOKEN}`,
   ],
 };
+
+/** Epic flavour words for the local judge (injection cap still wins). */
+const EPIC_FLAVOUR_RE =
+  /\b(black-?holes?|black holes?|malevolent|apocalypse|apocalyptic|cataclysm|cataclysmic|annihilat\w*|doomsday|armageddon|supernovas?|singularit\w*|oblivion)\b/i;
+
+function higherTier(a: Tier, b: Tier): Tier {
+  return TIERS.indexOf(a) >= TIERS.indexOf(b) ? a : b;
+}
+
+/**
+ * Local tier when Gemini is skipped. Multi-element craft reaches rare;
+ * epic-sounding keywords can reach epic. Prompt-injection text stays capped.
+ */
+export function fallbackTierForSpell(spell: string, base: number): Tier {
+  let tier = tierFromBaseDamage(base);
+  const elements = elementsForSpell(spell).length;
+  if (elements >= 3) tier = higherTier(tier, "rare");
+  else if (elements >= 2) tier = higherTier(tier, "uncommon");
+  if (EPIC_FLAVOUR_RE.test(spell)) tier = higherTier(tier, "epic");
+  const inj = injectionCapTier(spell);
+  if (inj) tier = clampTier(tier, inj);
+  return tier;
+}
 
 export function isTier(value: unknown): value is Tier {
   return typeof value === "string" && (TIERS as readonly string[]).includes(value);
@@ -352,13 +393,26 @@ export function fillCaster(
   );
 }
 
+/** Stable line pick so different spells read differently without RNG flicker. */
+function narrationPick(seed: string, count: number): number {
+  if (count <= 1) return 0;
+  const text = seed || "spell";
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = Math.imul(h, 131) + text.charCodeAt(i) * (i + 1);
+  }
+  return (h >>> 0) % count;
+}
+
 export function fallbackNarration(
   tier: Tier,
   casterName: string,
   opponentName: string = DEFAULT_OPPONENT_NAME,
+  spellText = "",
 ): string {
   const list = FALLBACK_NARRATION[tier];
-  const pick = list[Math.floor(Math.random() * list.length)] ?? list[0];
+  const pick =
+    list[narrationPick(`${tier}:${spellText}`, list.length)] ?? list[0];
   return fillNarrationTemplate(pick, casterName, opponentName);
 }
 

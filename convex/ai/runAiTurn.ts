@@ -19,6 +19,7 @@ import {
   type AiDifficulty,
 } from "./rivals";
 import { generateRivalCast } from "./rivalAgent";
+import { isLlmBreakerOpen, tripLlmBreaker } from "../lib/llmGate";
 
 type AiTurnResult =
   | { ok: false; reason: string }
@@ -88,7 +89,8 @@ export const runAiTurn = internalAction({
     const rival =
       rivalByKey(snap.rivalKey) ?? rivalForDifficulty(difficulty);
 
-    let allowLlm = !forceFailure;
+    const breakerOpen = await isLlmBreakerOpen(ctx);
+    let allowLlm = !forceFailure && !breakerOpen;
     if (allowLlm) {
       const budget = await ctx.runMutation(internal.judgement.consumeLlmBudget, {
         guestId: snap.humanGuestId ?? undefined,
@@ -97,7 +99,7 @@ export const runAiTurn = internalAction({
       allowLlm = budget.allowLlm;
     }
 
-    const { output, engine } = await generateRivalCast({
+    const { output, engine, failure } = await generateRivalCast({
       rival,
       difficulty,
       playerLastElement: snap.playerLastElement,
@@ -107,6 +109,8 @@ export const runAiTurn = internalAction({
       forceFailure,
       fallbackSpell,
     });
+
+    if (failure) await tripLlmBreaker(ctx, failure, "rival");
 
     const taunt = output.taunt || cannedTaunt(difficulty);
     const spell = output.spell || fallbackSpell;
