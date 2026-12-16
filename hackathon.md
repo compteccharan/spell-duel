@@ -2,7 +2,7 @@
 
 - **Project:** Spell Duel
 - **Event:** Build Break
-- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, Duel the AI rivals, live 1v1 rooms, WorkOS AuthKit accounts with guest play + merge, and Supermemory-backed announcer memory across duels.
+- **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, Duel the AI rivals, live 1v1 rooms, separate PvP and vs-AI leaderboards, WorkOS AuthKit accounts with guest play + merge, and Supermemory-backed announcer memory across duels.
 - **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
@@ -13,7 +13,7 @@
 - **Auth:** WorkOS
 - **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-16T08:34:46Z
+- **Last updated:** 2026-12-16T09:32:37Z
 
 ## Partner evidence
 
@@ -21,7 +21,7 @@
 - **WorkOS:** AuthKit sign-in via `@workos-inc/authkit-react` + `ConvexProviderWithAuthKit`, server-verified identity with `ctx.auth` / `convex/auth.config.ts` customJwt providers; staging environment id `environment_01M9VSP7ZMSEZ1G7XT0CE96HBA` (`src/main.tsx`, `convex/auth.config.ts`, `convex/players.ts`, `package.json`)
 - **Mastra:** Spell Duel Judge Agent + AI rival Agent with structured zod JSON (`{tier,multiplier,narration}` / `{taunt,spell}`), shared Gemini Flash-Lite model id `google/gemini-3.5-flash-lite`. A server cooldown skips the agents while Gemini returns 429/quota or other errors (`convex/judge.ts`, `convex/ai/rivalAgent.ts`, `convex/ai/model.ts`, `convex/ai/runAiTurn.ts`, `convex/llmBreaker.ts`, `package.json`)
 - **Supermemory:** `supermemory` ^5.1.3 SDK in Node actions; per-player namespace/container tag `spell-duel:player:<playerId>`; writes short duel/practice summaries after finish; recall top ~4 before judging and again on a human cache hit (~1.5s timeout) for narration only; personal lines are not stored in the shared judgements cache; silent fallback on failure (`convex/memory.ts`, `convex/lib/memoryText.ts`, `convex/lib/stats.ts`, `convex/judge.ts`, `package.json`)
-- **Sentry:** browser tracing, session replay, and React 19 error handlers via Sentry.init (`src/main.tsx`, `package.json`)
+- **Sentry:** browser tracing, session replay, React 19 error handlers, and Sentry.ErrorBoundary. Init runs once with environment production or development, and release `VITE_VERCEL_GIT_COMMIT_SHA` when that variable is set (`src/main.tsx`, `vite.config.ts`, `package.json`)
 
 ## Art and audio
 
@@ -67,3 +67,6 @@ Session 9 — Supermemory-powered announcer memory. After each finished PvP/AI d
 
 ### 2026-12-16 - working tree
 Session 10 — remembered lines on cached spells, and a quiet fallback when Gemini is out. A human cache hit keeps the shared tier and multiplier (no scoring call) but still recalls that caster. If snippets come back and the player’s LLM budget allows, only the narration is personalized, and that line is never written onto the shared judgements row (`timesCast` still increments). AI casters stay on the generic template. Quota/429 opens a 10-minute server cooldown and other model errors open a 1-minute one, so the judge, rivals, and memory narration skip Gemini and use a varied local judge — epic-sounding spells can still reach epic from keywords. `check-judge` and `check-ai` accept `--offline` and, when the breaker is open, print `skipped: breaker open/quota` instead of failing. Convex features: schema, queries, mutations, actions (`convex/judge.ts`, `convex/judgement.ts`, `convex/llmBreaker.ts`, `convex/lib/tiers.ts`, `convex/lib/llmErrors.ts`, `convex/ai/runAiTurn.ts`, `convex/schema.ts`, `scripts/check-memory.mts`, `scripts/check-judge.mts`, `scripts/check-ai.mts`).
+
+### 2026-12-16 - working tree
+Session 11 — a public hall of spells, plus loading, error, and phone polish. PvP and vs-AI are separate top-20 boards ranked by wins, then win rate, so a short perfect record does not outrank a longer one. Players with no decided match on that board, and AI rival rows, stay off. The lists use indexed membership fields (`pvpListed` / `aiListed`) so the query never scans the players table. A lobby tile and the profile open tabs for PvP and vs AI and highlight your row. Lobby, profile, the hall, and room join show a Summoning skeleton instead of a blank screen. Full rooms, missing rooms, rate limits, and dropped connections get a banner with retry or a return to the lobby, and Sentry.ErrorBoundary catches a render crash with the same way back. Victory and defeat show final HP, the best cast of the match, and links to Profile and Leaderboard. Cast disables with a spinner while a spell is judging, the spell field focuses on your turn, and Enter still submits. The apprentice rival is titled Bramble the Moss Sprout; the key stays `bramble`. Narrow phones keep one or two lobby columns, a wrapping header, and a sticky cast bar above the keyboard. A 360px pass showed the lobby in two columns, a focused spell field with the cast bar stuck to the bottom, the profile and both hall tabs, and a missing-room banner with Retry. Convex features: schema, indexes, query (`convex/schema.ts`, `convex/leaderboard.ts`, `convex/lib/leaderboard.ts`, `convex/lib/stats.ts`, `src/LeaderboardScreen.tsx`, `src/main.tsx`).

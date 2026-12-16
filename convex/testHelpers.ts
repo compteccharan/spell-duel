@@ -15,6 +15,7 @@ import { llmIdentityBudgetKey } from "./lib/constants";
 import { newPlayerDefaults } from "./lib/identity";
 import { LLM_BREAKER_KEY } from "./lib/llmErrors";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
+import { aiBoardPatch, pvpBoardPatch } from "./lib/leaderboard";
 import { applyDuelStatsOnce } from "./lib/stats";
 
 /** Push a duel's turnDeadline into the past so castInRoom rejects as too slow. */
@@ -166,6 +167,11 @@ export const getPlayerByGuest = internalQuery({
       losses: row.losses ?? 0,
       aiWins: row.aiWins ?? 0,
       aiLosses: row.aiLosses ?? 0,
+      pvpListed: row.pvpListed === true,
+      aiListed: row.aiListed === true,
+      pvpWinRateBps: row.pvpWinRateBps ?? 0,
+      aiWinRateBps: row.aiWinRateBps ?? 0,
+      bestWinStreak: row.bestWinStreak ?? 0,
       matchesPlayed: row.matchesPlayed ?? 0,
       totalDamage: row.totalDamage ?? 0,
       mergedGuestIds: row.mergedGuestIds ?? [],
@@ -643,5 +649,122 @@ export const restoreLlmBreaker = internalMutation({
       return { ok: true as const, cleared: true as const };
     }
     return { ok: true as const, cleared: false as const };
+  },
+});
+
+/**
+ * Test-only: insert a known set of board rows (huge win counts) so ordering
+ * checks do not depend on other players already in the deployment.
+ * The rival is indexed on purpose; the public query must still drop isAi.
+ */
+export const seedLeaderboardFixture = internalMutation({
+  args: {
+    tag: v.string(),
+    baseWins: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const tag = args.tag.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
+    const base = Math.max(0, Math.floor(args.baseWins));
+    const now = Date.now();
+
+    async function put(opts: {
+      slug: string;
+      name: string;
+      isAi?: boolean;
+      wins: number;
+      losses: number;
+      aiWins: number;
+      aiLosses: number;
+      streak: number;
+      forceListed?: boolean;
+    }) {
+      const isAi = opts.isAi === true;
+      const pvp = pvpBoardPatch(isAi, opts.wins, opts.losses);
+      const ai = aiBoardPatch(isAi, opts.aiWins, opts.aiLosses);
+      if (opts.forceListed) {
+        pvp.pvpListed = true;
+        ai.aiListed = true;
+      }
+      const playerId = await ctx.db.insert("players", {
+        displayName: opts.name,
+        nameLower: opts.name.toLowerCase(),
+        isGuest: !isAi,
+        ...(isAi
+          ? { isAi: true as const }
+          : { guestId: `lb-${tag}-${opts.slug}` }),
+        createdAt: now,
+        updatedAt: now,
+        wins: opts.wins,
+        losses: opts.losses,
+        aiWins: opts.aiWins,
+        aiLosses: opts.aiLosses,
+        bestWinStreak: opts.streak,
+        currentWinStreak: opts.streak,
+        avatar: isAi ? "shadow" : "fire",
+        ...pvp,
+        ...ai,
+      });
+      return { playerId, displayName: opts.name };
+    }
+
+    const bravo = await put({
+      slug: "bravo",
+      name: `LB ${tag} Bravo`,
+      wins: base + 40,
+      losses: 10,
+      aiWins: 0,
+      aiLosses: 0,
+      streak: 7,
+    });
+    const alpha = await put({
+      slug: "alpha",
+      name: `LB ${tag} Alpha`,
+      wins: base + 20,
+      losses: 0,
+      aiWins: base + 80,
+      aiLosses: 1,
+      streak: 3,
+    });
+    const gamma = await put({
+      slug: "gamma",
+      name: `LB ${tag} Gamma`,
+      wins: base + 20,
+      losses: base + 20,
+      aiWins: 0,
+      aiLosses: 0,
+      streak: 1,
+    });
+    const aiOnly = await put({
+      slug: "aionly",
+      name: `LB ${tag} AiOnly`,
+      wins: 0,
+      losses: 0,
+      aiWins: base + 10,
+      aiLosses: 2,
+      streak: 0,
+    });
+    const zero = await put({
+      slug: "zero",
+      name: `LB ${tag} Zero`,
+      wins: 0,
+      losses: 0,
+      aiWins: 0,
+      aiLosses: 0,
+      streak: 0,
+      forceListed: true,
+    });
+    const rival = await put({
+      slug: "rival",
+      name: `LB ${tag} Rival`,
+      isAi: true,
+      wins: base + 500,
+      losses: 0,
+      aiWins: base + 500,
+      aiLosses: 0,
+      streak: 9,
+      forceListed: true,
+    });
+
+    return { tag, bravo, alpha, gamma, aiOnly, zero, rival };
   },
 });

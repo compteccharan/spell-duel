@@ -7,11 +7,13 @@ import { START_HP, TURN_MS } from "./lib/constants";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { isTier, type Tier } from "./lib/tiers";
 import {
+  STATS_SPELL_LIMIT,
   WATCHDOG_MS,
   opponentId,
   statsForPlayer,
   type PlayerStats,
 } from "./lib/duel";
+import { isBetterSpell } from "./lib/stats";
 import { isValidRoomCode } from "./lib/roomCode";
 import {
   ensureActorPlayer,
@@ -200,6 +202,14 @@ export const getRoom = query({
       elements: string[];
     } | null = null;
 
+    let bestCast: {
+      text: string;
+      damage: number;
+      tier: Tier | null;
+      casterName: string;
+      casterPlayerId: Id<"players">;
+    } | null = null;
+
     let pendingCast: {
       spellId: Id<"spells">;
       text: string;
@@ -230,7 +240,7 @@ export const getRoom = query({
         .query("spells")
         .withIndex("by_duelId", (q) => q.eq("duelId", duel!._id))
         .order("desc")
-        .take(8);
+        .take(STATS_SPELL_LIMIT);
       const spell = recent.find(
         (s) => s.status === "applied" || s.status === "fizzled",
       );
@@ -247,6 +257,33 @@ export const getRoom = query({
           narration: spell.narration ?? null,
           status: spell.status ?? "applied",
           elements: spell.elements ?? [],
+        };
+      }
+
+      let bestRow: (typeof recent)[number] | null = null;
+      for (const row of recent) {
+        if (row.status !== "applied" || !row.playerId) continue;
+        const cand = {
+          tier: row.tier && isTier(row.tier) ? row.tier : null,
+          damage: row.damage,
+        };
+        const current = bestRow
+          ? {
+              tier:
+                bestRow.tier && isTier(bestRow.tier) ? bestRow.tier : null,
+              damage: bestRow.damage,
+            }
+          : null;
+        if (!current || isBetterSpell(cand, current)) bestRow = row;
+      }
+      if (bestRow?.playerId) {
+        const caster = await ctx.db.get(bestRow.playerId);
+        bestCast = {
+          text: bestRow.text,
+          damage: bestRow.damage,
+          tier: bestRow.tier && isTier(bestRow.tier) ? bestRow.tier : null,
+          casterName: caster?.displayName ?? "Wizard",
+          casterPlayerId: bestRow.playerId,
         };
       }
 
@@ -303,6 +340,7 @@ export const getRoom = query({
           }
         : null,
       lastCast,
+      bestCast,
       pendingCast,
       stats,
       startHp: START_HP,

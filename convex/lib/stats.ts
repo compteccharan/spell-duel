@@ -5,6 +5,7 @@ import { TIERS, type Tier, isEpicPlus, isTier } from "./tiers";
 import { opponentId } from "./duel";
 import { rivalByKey } from "../ai/rivals";
 import { formatDuelMemory } from "./memoryText";
+import { aiBoardPatch, pvpBoardPatch } from "./leaderboard";
 
 function tierRank(tier: Tier | null | undefined): number {
   if (!tier || !isTier(tier)) return -1;
@@ -182,6 +183,8 @@ export async function applyDuelStatsOnce(
         totalDamage: (player.totalDamage ?? 0) + damage,
         elementCounts: mergeElementCounts(player.elementCounts, elements),
         updatedAt: now,
+        ...pvpBoardPatch(false, player.wins ?? 0, player.losses ?? 0),
+        ...aiBoardPatch(false, aiWins, aiLosses),
         ...bestPatch,
       });
     } else {
@@ -213,6 +216,8 @@ export async function applyDuelStatsOnce(
         bestWinStreak,
         elementCounts: mergeElementCounts(player.elementCounts, elements),
         updatedAt: now,
+        ...pvpBoardPatch(false, wins, losses),
+        ...aiBoardPatch(false, player.aiWins ?? 0, player.aiLosses ?? 0),
         ...bestPatch,
       });
     }

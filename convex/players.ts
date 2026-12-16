@@ -14,6 +14,7 @@ import { isReservedAiGuestId } from "./ai/rivals";
 import { isSpellElement } from "./lib/elements";
 import { sanitizeDisplayName } from "./lib/names";
 import { isBetterSpell } from "./lib/stats";
+import { aiBoardPatch, pvpBoardPatch, winRatePercent } from "./lib/leaderboard";
 import { isTier } from "./lib/tiers";
 
 function favoriteElement(
@@ -29,12 +30,6 @@ function favoriteElement(
     }
   }
   return best;
-}
-
-function winRate(wins: number, losses: number): number {
-  const total = wins + losses;
-  if (total === 0) return 0;
-  return Math.round((wins / total) * 1000) / 10;
 }
 
 /**
@@ -452,11 +447,18 @@ async function reassignGuestHistory(
     }
   }
 
+  const wins = (account.wins ?? 0) + (guest.wins ?? 0);
+  const losses = (account.losses ?? 0) + (guest.losses ?? 0);
+  const aiWins = (account.aiWins ?? 0) + (guest.aiWins ?? 0);
+  const aiLosses = (account.aiLosses ?? 0) + (guest.aiLosses ?? 0);
+
   await ctx.db.patch(accountId, {
-    wins: (account.wins ?? 0) + (guest.wins ?? 0),
-    losses: (account.losses ?? 0) + (guest.losses ?? 0),
-    aiWins: (account.aiWins ?? 0) + (guest.aiWins ?? 0),
-    aiLosses: (account.aiLosses ?? 0) + (guest.aiLosses ?? 0),
+    wins,
+    losses,
+    aiWins,
+    aiLosses,
+    ...pvpBoardPatch(account.isAi === true, wins, losses),
+    ...aiBoardPatch(account.isAi === true, aiWins, aiLosses),
     matchesPlayed:
       (account.matchesPlayed ?? 0) + (guest.matchesPlayed ?? 0),
     totalDamage: (account.totalDamage ?? 0) + (guest.totalDamage ?? 0),
@@ -513,7 +515,7 @@ export const getProfile = query({
       isGuest: player.isGuest,
       wins,
       losses,
-      winRate: winRate(wins, losses),
+      winRate: winRatePercent(wins, losses),
       aiWins,
       aiLosses,
       matchesPlayed: player.matchesPlayed ?? 0,
