@@ -31,7 +31,11 @@ import {
   sanitizeRecalledSnippets,
 } from "./lib/memoryText";
 import { MODEL_ID, GENAI_MODEL, withTimeout } from "./ai/model";
-import { classifyLlmError, type LlmFailureKind } from "./lib/llmErrors";
+import {
+  breakerKindAfterEngines,
+  classifyLlmError,
+  type LlmFailureKind,
+} from "./lib/llmErrors";
 import { isLlmBreakerOpen, tripLlmBreaker } from "./lib/llmGate";
 
 /** Overall wall-clock budget for recall + Mastra + GenAI before local fallback. */
@@ -140,11 +144,27 @@ type StructuredEngineOpts<T> = {
   temperature?: number;
   parse: (raw: unknown) => T | null;
   logLabel: string;
+  /**
+   * Test-only. When set, skip the provider and return this parsed value.
+   * Production calls leave it unset.
+   */
+  stubValue?: T;
 };
+
+/** One line, kind only — never the error object, stack, or request text. */
+function logModelFailure(
+  logLabel: string,
+  failure: LlmFailureKind | null,
+): void {
+  console.warn(`${logLabel} failed (${failure ?? "ignored"})`);
+}
 
 async function generateWithMastra<T>(
   opts: StructuredEngineOpts<T>,
 ): Promise<EngineCall<T>> {
+  if (opts.stubValue !== undefined) {
+    return { value: opts.stubValue, failure: null };
+  }
   try {
     const agent = new Agent({
       id: opts.agentId,
@@ -167,13 +187,18 @@ async function generateWithMastra<T>(
       (result as { text?: string }).text;
     return { value: opts.parse(object), failure: null };
   } catch (err) {
-    return { value: null, failure: classifyLlmError(err) };
+    const failure = classifyLlmError(err);
+    logModelFailure(opts.logLabel, failure);
+    return { value: null, failure };
   }
 }
 
 async function generateWithGoogleGenAI<T>(
   opts: StructuredEngineOpts<T>,
 ): Promise<EngineCall<T>> {
+  if (opts.stubValue !== undefined) {
+    return { value: opts.stubValue, failure: null };
+  }
   try {
     const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     if (!apiKey) return { value: null, failure: null };
@@ -193,7 +218,9 @@ async function generateWithGoogleGenAI<T>(
     );
     return { value: opts.parse(extractGenAIText(response)), failure: null };
   } catch (err) {
-    return { value: null, failure: classifyLlmError(err) };
+    const failure = classifyLlmError(err);
+    logModelFailure(opts.logLabel, failure);
+    return { value: null, failure };
   }
 }
 
@@ -286,6 +313,7 @@ async function runJudge(
 
   const deadline = deadlineMs ?? Date.now() + JUDGE_BUDGET_MS;
   const mastraMs = Math.max(0, deadline - Date.now());
+  let mastraFailure: LlmFailureKind | null = null;
   if (mastraMs >= MIN_ENGINE_MS) {
     const mastra = await judgeWithMastra(
       spellText,
@@ -299,10 +327,12 @@ async function runJudge(
         engine: "mastra",
       };
     }
-    if (mastra.failure) {
-      await tripLlmBreaker(ctx, mastra.failure, "judge");
+    const quotaOnly = breakerKindAfterEngines(mastra.failure);
+    if (quotaOnly === "quota") {
+      await tripLlmBreaker(ctx, "quota", "judge");
       return local();
     }
+    mastraFailure = mastra.failure;
   }
 
   const remaining = deadline - Date.now();
@@ -319,9 +349,8 @@ async function runJudge(
         engine: "google-genai",
       };
     }
-    if (genai.failure) {
-      await tripLlmBreaker(ctx, genai.failure, "judge");
-    }
+    const kind = breakerKindAfterEngines(mastraFailure, genai.failure);
+    if (kind) await tripLlmBreaker(ctx, kind, "judge");
   }
 
   return local();
@@ -348,6 +377,7 @@ async function personalizeNarrationWithMemory(
   opponentName: string,
   memorySnippets: string[],
   timeoutMs: number,
+  stubEngine = false,
 ): Promise<string | null> {
   if (timeoutMs < MIN_ENGINE_MS || memorySnippets.length === 0) return null;
   if (await isLlmBreakerOpen(ctx)) return null;
@@ -357,6 +387,10 @@ async function personalizeNarrationWithMemory(
     memorySnippets,
     { casterToken: CASTER_TOKEN, opponentToken: OPPONENT_TOKEN },
   );
+  // The stub path must still have built the cached-template rewrite prompt.
+  if (stubEngine && !prompt.includes(JSON.stringify(baseNarration))) {
+    return null;
+  }
 
   const narrOpts = (ms: number): StructuredEngineOpts<string> => ({
     agentId: "spell-duel-narration-memory",
@@ -368,6 +402,7 @@ async function personalizeNarrationWithMemory(
     maxOutputTokens: 120,
     parse: parseNarrationOnly,
     logLabel: "memory narration",
+    stubValue: stubEngine ? STUB_MEMORY_NARRATION : undefined,
   });
 
   const narrDeadline = Date.now() + timeoutMs;
@@ -377,17 +412,17 @@ async function personalizeNarrationWithMemory(
   if (mastraNarr.value) {
     return fillCaster(mastraNarr.value, casterName, opponentName);
   }
-  if (mastraNarr.failure) {
-    await tripLlmBreaker(ctx, mastraNarr.failure, "memory narration");
+  const quotaOnly = breakerKindAfterEngines(mastraNarr.failure);
+  if (quotaOnly === "quota") {
+    await tripLlmBreaker(ctx, "quota", "memory narration");
     return null;
   }
 
   const remaining = narrDeadline - Date.now();
   if (remaining < MIN_ENGINE_MS) return null;
   const genaiNarr = await generateWithGoogleGenAI(narrOpts(remaining));
-  if (genaiNarr.failure) {
-    await tripLlmBreaker(ctx, genaiNarr.failure, "memory narration");
-  }
+  const kind = breakerKindAfterEngines(mastraNarr.failure, genaiNarr.failure);
+  if (kind) await tripLlmBreaker(ctx, kind, "memory narration");
   if (genaiNarr.value) {
     return fillCaster(genaiNarr.value, casterName, opponentName);
   }
@@ -427,17 +462,16 @@ async function snippetsForCast(
   forceFail: boolean,
   forceMemorySnippets: string[] | undefined,
 ): Promise<string[]> {
-  const recalled = await safeRecallMemories(
+  if (forceMemorySnippets && forceMemorySnippets.length > 0) {
+    return sanitizeRecalledSnippets(forceMemorySnippets.slice(0, 4));
+  }
+  return await safeRecallMemories(
     ctx,
     cast.playerId,
     cast.isAiCaster,
     cast.text,
     forceFail,
   );
-  if (forceMemorySnippets && forceMemorySnippets.length > 0) {
-    return sanitizeRecalledSnippets(forceMemorySnippets.slice(0, 4));
-  }
-  return recalled;
 }
 
 type JudgeCastResult =
@@ -463,11 +497,12 @@ export const judgeCast = internalAction({
     /** Test-only: force local fallback (no Gemini / Mastra). */
     forceDenyLlm: v.optional(v.boolean()),
     /**
-     * Test-only: narration personalization returns STUB_MEMORY_NARRATION
-     * and does not call Gemini. Still recalls when the cast is a cache hit.
+     * Test-only: after budget, the breaker check, and the rewrite prompt,
+     * replace the narration model call with STUB_MEMORY_NARRATION.
+     * Does not call Gemini.
      */
-    stubPersonalize: v.optional(v.boolean()),
-    /** Test-only snippets used after recall so personalization does not need Supermemory hits. */
+    stubNarrationEngine: v.optional(v.boolean()),
+    /** Test-only snippets. When non-empty, skip live recall and use these. */
     forceMemorySnippets: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args): Promise<JudgeCastResult> => {
@@ -513,21 +548,10 @@ export const judgeCast = internalAction({
     /** True when personal history shaped narration — never write shared cache. */
     let memoryAware = false;
 
-    const applyStub = () => {
-      judgement = {
-        ...judgement,
-        narration: fillCaster(
-          STUB_MEMORY_NARRATION,
-          cast.casterName,
-          opponentName,
-        ),
-      };
-      memoryAware = true;
-    };
-
     if (cast.cached && isTier(cast.cached.tier) && !args.forceRecallFail) {
-      // Cached tier/multiplier only. Humans still recall; narration may be
-      // personalized on top. The shared row keeps the generic template.
+      // Cached tier/multiplier only. Humans recall unless the model is denied
+      // or override snippets were supplied. Narration may be personalized.
+      // The shared row keeps the generic template.
       fromCache = true;
       engine = "cache";
       let tier = cast.cached.tier;
@@ -543,38 +567,36 @@ export const judgeCast = internalAction({
         ),
       };
 
-      if (!cast.isAiCaster) {
+      // Breaker / forced-local skips recall. Override snippets skip it too.
+      if (!cast.isAiCaster && !denyModel) {
         const snippets = await snippetsForCast(
           ctx,
           cast,
           false,
           args.forceMemorySnippets,
         );
-        if (snippets.length > 0 && !denyModel) {
-          if (args.stubPersonalize === true) {
-            applyStub();
-          } else {
-            const budget = await ctx.runMutation(
-              internal.judgement.consumeLlmBudget,
-              {
-                guestId: cast.guestId ?? undefined,
-                rateLimitKey: cast.rateLimitKey ?? undefined,
-              },
+        if (snippets.length > 0) {
+          const budget = await ctx.runMutation(
+            internal.judgement.consumeLlmBudget,
+            {
+              guestId: cast.guestId ?? undefined,
+              rateLimitKey: cast.rateLimitKey ?? undefined,
+            },
+          );
+          if (budget.allowLlm) {
+            const personalized = await personalizeNarrationWithMemory(
+              ctx,
+              cast.text,
+              cast.cached.narrationTemplate,
+              cast.casterName,
+              opponentName,
+              snippets,
+              CACHE_NARRATION_MS,
+              args.stubNarrationEngine === true,
             );
-            if (budget.allowLlm) {
-              const personalized = await personalizeNarrationWithMemory(
-                ctx,
-                cast.text,
-                cast.cached.narrationTemplate,
-                cast.casterName,
-                opponentName,
-                snippets,
-                CACHE_NARRATION_MS,
-              );
-              if (personalized) {
-                judgement = { ...judgement, narration: personalized };
-                memoryAware = true;
-              }
+            if (personalized) {
+              judgement = { ...judgement, narration: personalized };
+              memoryAware = true;
             }
           }
         }
@@ -644,23 +666,20 @@ export const judgeCast = internalAction({
         allowLlm &&
         engine !== "fallback"
       ) {
-        if (args.stubPersonalize === true) {
-          applyStub();
-        } else {
-          const narrMs = Math.max(0, deadline - Date.now());
-          const personalized = await personalizeNarrationWithMemory(
-            ctx,
-            cast.text,
-            judgement.narration,
-            cast.casterName,
-            opponentName,
-            memorySnippets,
-            narrMs,
-          );
-          if (personalized) {
-            judgement = { ...judgement, narration: personalized };
-            memoryAware = true;
-          }
+        const narrMs = Math.max(0, deadline - Date.now());
+        const personalized = await personalizeNarrationWithMemory(
+          ctx,
+          cast.text,
+          judgement.narration,
+          cast.casterName,
+          opponentName,
+          memorySnippets,
+          narrMs,
+          args.stubNarrationEngine === true,
+        );
+        if (personalized) {
+          judgement = { ...judgement, narration: personalized };
+          memoryAware = true;
         }
       }
     }

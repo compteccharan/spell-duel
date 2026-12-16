@@ -5,7 +5,10 @@
  */
 import assert from "node:assert/strict";
 import { baseDamage, cacheKey } from "../convex/lib/scoring.ts";
-import { classifyLlmError } from "../convex/lib/llmErrors.ts";
+import {
+  breakerKindAfterEngines,
+  classifyLlmError,
+} from "../convex/lib/llmErrors.ts";
 import {
   CASTER_TOKEN,
   DEFAULT_OPPONENT_NAME,
@@ -268,6 +271,14 @@ import {
   );
   assert.equal(classifyLlmError(new Error("ai-timeout")), null);
   assert.equal(classifyLlmError(new Error("socket hang up")), "error");
+
+  assert.equal(breakerKindAfterEngines("quota"), "quota");
+  assert.equal(breakerKindAfterEngines("error"), null);
+  assert.equal(breakerKindAfterEngines("error", "error"), "error");
+  assert.equal(breakerKindAfterEngines("error", "quota"), "quota");
+  assert.equal(breakerKindAfterEngines("error", null), null);
+  assert.equal(breakerKindAfterEngines(null, "error"), null);
+  assert.equal(breakerKindAfterEngines(null, "quota"), "quota");
 }
 
 console.log("check-lib: ok");

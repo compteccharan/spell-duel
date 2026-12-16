@@ -8,7 +8,11 @@ import { z } from "zod";
 import { Agent } from "@mastra/core/agent";
 import { GoogleGenAI } from "@google/genai";
 import { MODEL_ID, GENAI_MODEL, withTimeout } from "./model";
-import { classifyLlmError, type LlmFailureKind } from "../lib/llmErrors";
+import {
+  breakerKindAfterEngines,
+  classifyLlmError,
+  type LlmFailureKind,
+} from "../lib/llmErrors";
 import {
   type AiDifficulty,
   type AiRival,
@@ -110,6 +114,14 @@ export function sanitizeRivalOutput(
 
 type RivalCall = { value: RivalOutput | null; failure: LlmFailureKind | null };
 
+/** One line, kind only — never the error object, stack, or request text. */
+function logRivalFailure(
+  logLabel: string,
+  failure: LlmFailureKind | null,
+): void {
+  console.warn(`${logLabel} failed (${failure ?? "ignored"})`);
+}
+
 async function generateWithMastra(
   rival: AiRival,
   difficulty: AiDifficulty,
@@ -141,7 +153,9 @@ async function generateWithMastra(
       failure: null,
     };
   } catch (err) {
-    return { value: null, failure: classifyLlmError(err) };
+    const failure = classifyLlmError(err);
+    logRivalFailure("rival mastra", failure);
+    return { value: null, failure };
   }
 }
 
@@ -183,7 +197,9 @@ async function generateWithGoogleGenAI(
       failure: null,
     };
   } catch (err) {
-    return { value: null, failure: classifyLlmError(err) };
+    const failure = classifyLlmError(err);
+    logRivalFailure("rival genai", failure);
+    return { value: null, failure };
   }
 }
 
@@ -233,6 +249,7 @@ export async function generateRivalCast(
 
   const deadline = Date.now() + RIVAL_BUDGET_MS;
   const mastraMs = Math.max(0, deadline - Date.now());
+  let mastraFailure: LlmFailureKind | null = null;
   if (mastraMs >= MIN_ENGINE_MS) {
     const mastra = await generateWithMastra(
       args.rival,
@@ -243,7 +260,10 @@ export async function generateRivalCast(
     if (mastra.value) {
       return { output: mastra.value, engine: "mastra", failure: null };
     }
-    if (mastra.failure) return local(mastra.failure);
+    if (breakerKindAfterEngines(mastra.failure) === "quota") {
+      return local("quota");
+    }
+    mastraFailure = mastra.failure;
   }
 
   const remaining = deadline - Date.now();
@@ -257,7 +277,8 @@ export async function generateRivalCast(
     if (genai.value) {
       return { output: genai.value, engine: "google-genai", failure: null };
     }
-    if (genai.failure) return local(genai.failure);
+    const kind = breakerKindAfterEngines(mastraFailure, genai.failure);
+    if (kind) return local(kind);
   }
 
   return local();

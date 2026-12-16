@@ -65,3 +65,21 @@ export function classifyLlmError(err: unknown): LlmFailureKind | null {
 export function cooldownMsForFailure(kind: LlmFailureKind): number {
   return kind === "quota" ? QUOTA_COOLDOWN_MS : ERROR_COOLDOWN_MS;
 }
+
+/**
+ * Breaker kind after Mastra, then optional GenAI.
+ * Omit `genai` when that engine did not run.
+ * Quota on either attempt opens the long cooldown (Mastra quota skips GenAI).
+ * The short cooldown opens only when both attempts returned `error`.
+ * Timeouts and other unclassified results (`null`) do not trip.
+ */
+export function breakerKindAfterEngines(
+  mastra: LlmFailureKind | null,
+  genai?: LlmFailureKind | null,
+): LlmFailureKind | null {
+  if (mastra === "quota") return "quota";
+  if (genai === undefined) return null;
+  if (genai === "quota") return "quota";
+  if (mastra === "error" && genai === "error") return "error";
+  return null;
+}

@@ -91,44 +91,5 @@ export const trip = internalMutation({
   },
 });
 
-/** Test-only: set cooldown relative to now (negative expires immediately). */
-export const forceTrip = internalMutation({
-  args: {
-    kind: kindValidator,
-    cooldownMs: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const now = Date.now();
-    const until = now + args.cooldownMs;
-    const row = await loadRow(ctx);
-    if (row) {
-      await ctx.db.patch(row._id, {
-        llmCooldownUntil: until,
-        reason: args.kind,
-        trippedAt: now,
-      });
-    } else {
-      await ctx.db.insert("llmBreaker", {
-        key: LLM_BREAKER_KEY,
-        llmCooldownUntil: until,
-        reason: args.kind,
-        trippedAt: now,
-      });
-    }
-    return {
-      open: until > now,
-      llmCooldownUntil: until,
-      reason: args.kind,
-    };
-  },
-});
-
-/** Test-only: delete the breaker row so later checks are not cooled down. */
-export const clear = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const row = await loadRow(ctx);
-    if (row) await ctx.db.delete(row._id);
-    return { ok: true as const, cleared: !!row };
-  },
-});
+// Trip/restore hooks used by checks live in testHelpers.ts so a check cannot
+// delete a live cooldown through this module.

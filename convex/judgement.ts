@@ -7,7 +7,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import { TURN_MS } from "./lib/constants";
+import { TURN_MS, llmIdentityBudgetKey } from "./lib/constants";
 import { cacheKey, elementsForSpell } from "./lib/scoring";
 import {
   type Tier,
@@ -322,7 +322,7 @@ export const consumeLlmBudget = internalMutation({
     if (identityKey) {
       const ok = await bumpRateWindow(
         ctx,
-        `id:${identityKey}`,
+        llmIdentityBudgetKey(identityKey),
         GUEST_LLM_PER_MIN,
         now,
       );

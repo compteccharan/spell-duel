@@ -2,11 +2,18 @@
  * Internal test-only helpers for timer / failure-path / account checks.
  * Never expose as public mutations.
  */
-import { internalMutation, internalQuery } from "./_generated/server";
+import {
+  internalMutation,
+  internalQuery,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { loadAiTurnContext } from "./aiDuel";
+import { llmIdentityBudgetKey } from "./lib/constants";
 import { newPlayerDefaults } from "./lib/identity";
+import { LLM_BREAKER_KEY } from "./lib/llmErrors";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { applyDuelStatsOnce } from "./lib/stats";
 
@@ -513,5 +520,128 @@ export const getPlayerAiFlags = internalQuery({
       guestId: row.guestId ?? null,
       displayName: row.displayName,
     };
+  },
+});
+
+const breakerKind = v.union(v.literal("quota"), v.literal("error"));
+
+async function loadLlmBreakerRow(ctx: QueryCtx | MutationCtx) {
+  return await ctx.db
+    .query("llmBreaker")
+    .withIndex("by_key", (q) => q.eq("key", LLM_BREAKER_KEY))
+    .unique();
+}
+
+/** Test-only: identity LLM budget count for a guest or WorkOS subject. */
+export const getLlmBudgetCount = internalQuery({
+  args: { rateLimitKey: v.string() },
+  handler: async (ctx, args) => {
+    const key = llmIdentityBudgetKey(args.rateLimitKey.trim());
+    const row = await ctx.db
+      .query("rateLimits")
+      .withIndex("by_key", (q) => q.eq("key", key))
+      .unique();
+    return { count: row?.count ?? 0 };
+  },
+});
+
+/** Test-only: read the global breaker row without changing it. */
+export const snapshotLlmBreaker = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const row = await loadLlmBreakerRow(ctx);
+    if (!row) return { present: false as const };
+    return {
+      present: true as const,
+      llmCooldownUntil: row.llmCooldownUntil,
+      reason: row.reason,
+      trippedAt: row.trippedAt,
+    };
+  },
+});
+
+/**
+ * Test-only: set the global cooldown relative to now (negative expires it).
+ * Production status() reads this same row, so checks must restore afterwards.
+ */
+export const forceLlmBreakerTrip = internalMutation({
+  args: {
+    kind: breakerKind,
+    cooldownMs: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const until = now + args.cooldownMs;
+    const row = await loadLlmBreakerRow(ctx);
+    if (row) {
+      await ctx.db.patch(row._id, {
+        llmCooldownUntil: until,
+        reason: args.kind,
+        trippedAt: now,
+      });
+    } else {
+      await ctx.db.insert("llmBreaker", {
+        key: LLM_BREAKER_KEY,
+        llmCooldownUntil: until,
+        reason: args.kind,
+        trippedAt: now,
+      });
+    }
+    return {
+      open: until > now,
+      llmCooldownUntil: until,
+      reason: args.kind,
+      trippedAt: now,
+    };
+  },
+});
+
+/**
+ * Test-only: put back a snapshotLlmBreaker result.
+ * When the snapshot had no row, delete only the row this check tripped
+ * (`ownedTrippedAt`). Any other row, including a live open cooldown, stays.
+ */
+export const restoreLlmBreaker = internalMutation({
+  args: {
+    present: v.boolean(),
+    llmCooldownUntil: v.optional(v.number()),
+    reason: v.optional(breakerKind),
+    trippedAt: v.optional(v.number()),
+    ownedTrippedAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const row = await loadLlmBreakerRow(ctx);
+    if (args.present) {
+      const llmCooldownUntil = args.llmCooldownUntil;
+      const reason = args.reason;
+      const trippedAt = args.trippedAt;
+      if (llmCooldownUntil == null || reason == null || trippedAt == null) {
+        return { ok: false as const, reason: "incomplete-snapshot" as const };
+      }
+      if (row) {
+        await ctx.db.patch(row._id, {
+          llmCooldownUntil,
+          reason,
+          trippedAt,
+        });
+      } else {
+        await ctx.db.insert("llmBreaker", {
+          key: LLM_BREAKER_KEY,
+          llmCooldownUntil,
+          reason,
+          trippedAt,
+        });
+      }
+      return { ok: true as const, restored: true as const };
+    }
+    if (
+      row &&
+      args.ownedTrippedAt != null &&
+      row.trippedAt === args.ownedTrippedAt
+    ) {
+      await ctx.db.delete(row._id);
+      return { ok: true as const, cleared: true as const };
+    }
+    return { ok: true as const, cleared: false as const };
   },
 });
