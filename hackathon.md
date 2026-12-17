@@ -5,6 +5,7 @@
 - **What it does:** Typed-spell wizard duels with an AI arena judge (tier, damage, narration), Practice vs Dummy, Duel the AI rivals, live 1v1 rooms, separate PvP and vs-AI leaderboards, WorkOS AuthKit accounts with guest play + merge, and Supermemory-backed announcer memory across duels.
 - **Live app:** https://spellduel.charancodes.com
 - **Repo:** https://github.com/compteccharan/spell-duel
+- **Entire (sessions & Trail reviews):** https://entire.com/gh/compteccharan/spell-duel
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
 - **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
@@ -23,7 +24,7 @@
 - **Supermemory:** `supermemory` ^5.1.3 SDK in Node actions; per-player namespace/container tag `spell-duel:player:<playerId>`; writes short duel/practice summaries after finish; recall top ~4 before judging and again on a human cache hit (~1.5s timeout) for narration only; personal lines are not stored in the shared judgements cache; silent fallback on failure (`convex/memory.ts`, `convex/lib/memoryText.ts`, `convex/lib/stats.ts`, `convex/judge.ts`, `package.json`)
 - **Sentry:** browser tracing, session replay, React 19 error handlers, and Sentry.ErrorBoundary. Init runs once with environment production or development, and release `VITE_VERCEL_GIT_COMMIT_SHA` when that variable is set (`src/main.tsx`, `vite.config.ts`, `package.json`)
 
-- **Entire:** every build session ran as a recorded agent session with Entire checkpoints, and every feature pull request got an Entire Trail review whose findings were fixed or dismissed before merge (PRs #1 to #12). Config in `.entire/`.
+- **Entire:** every build session ran as a recorded agent session with Entire checkpoints, and every feature pull request got an Entire Trail review whose findings were fixed or dismissed before merge (PRs #1 to #13). Public repo page with all sessions and Trails: https://entire.com/gh/compteccharan/spell-duel. Config in `.entire/`.
 
 ## Art and audio
 

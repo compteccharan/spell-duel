@@ -1,6 +1,7 @@
 # Spell Duel
 
-**Play:** https://spellduel.charancodes.com
+**Play:** https://spellduel.charancodes.com  
+**Build sessions & Trail reviews (Entire):** https://entire.com/gh/compteccharan/spell-duel
 
 Spell Duel is a live 1v1 wizard duel where you type your spells in plain words. There is no fixed spell list: an AI arena judge reads what you wrote and decides its tier (common up to mythic), how much damage it deals, and narrates the hit like a dramatic announcer. Repeat a spell and it gets weaker, and gets roasted. Built solo for the [Convex Build Break](https://buildbreak.sh/) hackathon.
 
@@ -24,7 +25,7 @@ Spell Duel is a live 1v1 wizard duel where you type your spells in plain words. 
 | **Mastra** + Gemini Flash-Lite | Spell judge agent and AI rival agent |
 | **Supermemory** | Per-player memory for announcer roasts and compliments |
 | **Sentry** | Browser tracing, session replay, React error handling and error boundary |
-| **Entire** | Agent session checkpoints and Trail reviews on every pull request |
+| **Entire** | [Public agent sessions and Trail reviews](https://entire.com/gh/compteccharan/spell-duel) on every pull request |
 
 Frontend: React 19, TypeScript and Vite, hosted on Vercel.
 
