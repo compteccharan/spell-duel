@@ -8,20 +8,22 @@
 - **Frontend:** Vercel (project spell-duel, auto-deploys from master)
 - **Convex deployment:** prod https://curious-sardine-228.convex.cloud (dev: stoic-hummingbird-468)
 - **Components:** none
-- **Partner stack:** convex, workos, mastra, supermemory, sentry
+- **Partner stack:** convex, workos, mastra, supermemory, sentry, entire
 - **Convex features:** schema, indexes, query, mutation, actions, internal functions, scheduled functions, realtime queries, auth
 - **Auth:** WorkOS
 - **AI models:** google/gemini-3.5-flash-lite (via Mastra Agent; @google/genai fallback). Note: google/gemini-2.5-flash-lite rejected for new API keys.
 - **Started:** 2026-12-15T05:00:17Z
-- **Last updated:** 2026-12-16T09:32:37Z
+- **Last updated:** 2026-12-17T03:10:15Z
 
 ## Partner evidence
 
 - **Convex:** schema with players/rooms/duels/spells/judgements/rateLimits/llmBreaker/matchHistory/memoryAttempts, health query, cast + live room mutations/queries, AI judge action + apply/fizzle/watchdog internals, Gemini cooldown row, AI duel start/turn scheduler, AuthKit JWT validation, Supermemory schedule-from-finish (`convex/schema.ts`, `convex/auth.config.ts`, `convex/health.ts`, `convex/spells.ts`, `convex/rooms.ts`, `convex/aiDuel.ts`, `convex/players.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/llmBreaker.ts`, `convex/memory.ts`, `convex/lib/stats.ts`, `convex/lib/scoring.ts`, `convex/lib/duel.ts`)
-- **WorkOS:** AuthKit sign-in via `@workos-inc/authkit-react` + `ConvexProviderWithAuthKit`, server-verified identity with `ctx.auth` / `convex/auth.config.ts` customJwt providers; staging environment id `environment_01M9VSP7ZMSEZ1G7XT0CE96HBA` (`src/main.tsx`, `convex/auth.config.ts`, `convex/players.ts`, `package.json`)
+- **WorkOS:** AuthKit sign-in via `@workos-inc/authkit-react` + `ConvexProviderWithAuthKit`, server-verified identity with `ctx.auth` / `convex/auth.config.ts` customJwt providers (`src/main.tsx`, `convex/auth.config.ts`, `convex/players.ts`, `package.json`)
 - **Mastra:** Spell Duel Judge Agent + AI rival Agent with structured zod JSON (`{tier,multiplier,narration}` / `{taunt,spell}`), shared Gemini Flash-Lite model id `google/gemini-3.5-flash-lite`. A server cooldown skips the agents while Gemini returns 429/quota or other errors (`convex/judge.ts`, `convex/ai/rivalAgent.ts`, `convex/ai/model.ts`, `convex/ai/runAiTurn.ts`, `convex/llmBreaker.ts`, `package.json`)
 - **Supermemory:** `supermemory` ^5.1.3 SDK in Node actions; per-player namespace/container tag `spell-duel:player:<playerId>`; writes short duel/practice summaries after finish; recall top ~4 before judging and again on a human cache hit (~1.5s timeout) for narration only; personal lines are not stored in the shared judgements cache; silent fallback on failure (`convex/memory.ts`, `convex/lib/memoryText.ts`, `convex/lib/stats.ts`, `convex/judge.ts`, `package.json`)
 - **Sentry:** browser tracing, session replay, React 19 error handlers, and Sentry.ErrorBoundary. Init runs once with environment production or development, and release `VITE_VERCEL_GIT_COMMIT_SHA` when that variable is set (`src/main.tsx`, `vite.config.ts`, `package.json`)
+
+- **Entire:** every build session ran as a recorded agent session with Entire checkpoints, and every feature pull request got an Entire Trail review whose findings were fixed or dismissed before merge (PRs #1 to #12). Config in `.entire/`.
 
 ## Art and audio
 
@@ -29,44 +31,47 @@ All arena art is hand-made by code (pixel/SVG scanlines and geometry in `art/gen
 
 ## Log
 
-### 2026-12-15 - working tree
+### 2026-12-15 - bf96a9a, 8690463
 Scaffolded Convex React Vite app, linked a cloud Convex deployment (`spell-duel`), installed partner packages, added duel schema (players, rooms, duels, spells) with indexes, and wired Sentry.init in main.tsx. Convex features: schema, indexes, query (`convex/schema.ts`, `convex/health.ts`, `src/main.tsx`).
 
-### 2026-12-15 - local duel loop
+### 2026-12-15 - c7f68c4
 Shipped a one-screen You vs Dummy duel: HP bars, spell input + Cast/Enter, floating damage and CSS cast flash, Dummy 5–15 retaliation, win/lose + Rematch. Added pure `baseDamage` scoring (elements, combos, length cap, repeat penalty, clamp 5–30) and `castSpell` mutation that writes text/player/damage/createdAt to `spells`. Convex features: schema, indexes, query, mutation (`convex/lib/scoring.ts`, `convex/spells.ts`, `convex/schema.ts`, `src/DuelScreen.tsx`, `src/App.tsx`, `src/index.css`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - b24269a
 Cross-cast echo penalty: `baseDamage` accepts optional recent spells, `castSpell` loads the player's last 5 via `by_player`, returns `{ damage, repeated }`, and the duel UI shows "Echo! weaker". Cleanup: renamed health query module, fixed Sentry evidence and Started date from git, collapsed `.gitignore` env rules, dropped Vite-useless `"use client"`. Convex features: indexes, mutation, query (`convex/lib/scoring.ts`, `convex/spells.ts`, `convex/health.ts`, `src/DuelScreen.tsx`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - 43fd1ca, 03ffa8a (PR #2)
 Trail #14 fix pass: stable `spellDuel.guestId` + per-match id so echo history is per visitor/match; echo key uses `tokenize()` so punctuation matches; cast fizzle UI + catch; `castSpell` trims text and rejects oversize text/player via ConvexError; dropped unused `by_createdAt`. Review follow-up: max-clamp before echo penalty (then min 5), `maxLength={200}` on spell input, ConvexError `data` shown in cast errors. Convex features: mutation, indexes (`src/lib/guest.ts`, `src/DuelScreen.tsx`, `convex/lib/scoring.ts`, `convex/spells.ts`, `convex/schema.ts`).
 
-### 2026-12-15 - go live
+### 2026-12-15 - 4e44c1d, bc2cd65 (PR #3)
 Deployed Convex functions to the prod deployment (curious-sardine-228) and hosted the Vite frontend on Vercel at https://spellduel.charancodes.com. The app does not call WorkOS yet; only the live-domain redirect, CORS and logout URLs were pre-registered in the WorkOS dashboard for the upcoming auth session.
 
-### 2026-12-15 - session 3 live rooms
+### 2026-12-15 - 0a00c10, 850020b, 52da728, 3c60e5a (PR #4)
 Lobby with Practice, Create Room, and Join by code (5-char codes, `?room=CODE` links). Server `createRoom` / `joinRoom` / `getRoom` / `castInRoom` / `rematch` / `leaveRoom` on guest identity; reactive HP/turn/last cast; input only on your turn; idempotent rematch. Alternating turns (host first; rematch loser-first) — see the header comment in `convex/rooms.ts`. Trail review: preserve custom display names on rejoin, mid-duel leave forfeits, shared UI helpers, and `scripts/check-room-flow.mts`. Follow-up: explicit lobby name updates (incl. back to Wizard), `closedByPlayerId` forfeit UI, drop unused `firstPlayerId`. Trail fix: optional duel `endReason` (`ko` | `forfeit`) so leave-after-KO does not show a forfeit victory. Convex features: schema, indexes, query, mutation, realtime queries (`convex/rooms.ts`, `convex/schema.ts`, `convex/lib/roomCode.ts`, `src/Lobby.tsx`, `src/RoomScreen.tsx`, `src/App.tsx`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - fc3b24a, 19240f2, 70f5452, a3a14f1, 113eeb3 (PR #5)
 Session 4 — AI spell judge + game feel. Mastra Agent on Gemini Flash-Lite judges each cast to `{tier, multiplier, narration}` with zod validation, injection caps, 8s Mastra→GenAI budget→local fallback, and a `judgements` cache keyed by normalized spell text. `castInRoom` / Practice `castSpell` insert pending casts, schedule `internal.judge.judgeCast`, then `applyJudgement` applies HP (start 180, max hit 60) with echo + epic+ anti-farm. Server 20s `turnDeadline` with fizzle mutation; UI shows tier badge, narration, timer, stats, CSS tier/element FX, and `src/assets-slots/` for later art/audio. Checks: `scripts/check-judge.mts`, extended `scripts/check-room-flow.mts`. Trail #18: abandon after 6 consecutive fizzles, deadline-reject casts, single echo penalty, practice `useQuery` + watchdog, internal preview + insert-only cache + guest/global LLM rate limits, shared `TIERS`/duel helpers, `casterName` field. Convex features: actions, internal functions, scheduled functions, schema, mutations, queries (`convex/judge.ts`, `convex/judgement.ts`, `convex/lib/tiers.ts`, `convex/lib/duel.ts`, `convex/rooms.ts`, `convex/spells.ts`, `convex/schema.ts`, `src/RoomScreen.tsx`, `src/DuelScreen.tsx`, `src/assets-slots/`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - 6ca56f6 + Trail #19 fixes, 541f1df (PR #6)
 Session 5 — art + audio pack wired into Practice and rooms. Parallax `public/art` arena scene, pixel wizard/dummy/rival sprites (idle/cast/hit/KO), rune circles, tier banner announcer + sigil medallions, element impact FX, HP frames, countdown ring timer, mute toggle, and live Web Audio via `src/audio/sfx.ts` (cast/reveal/impact/ticks/ambient/victory). Room narration uses the rival’s display name instead of “the Dummy”; TurnTimer clamps remaining after the judging pause. Generators: `art/gen_art.py`, `audio/gen_audio.py`. Convex features: internal query context for opponent name (`convex/judgement.ts`, `convex/lib/tiers.ts`, `convex/judge.ts`, `src/assets-slots/`, `src/DuelScreen.tsx`, `src/RoomScreen.tsx`, `src/components/`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - 6375da5 + Trail #20 fixes, be6dc72 (PR #7)
 Session 6 — real accounts with WorkOS AuthKit while guest play keeps working. `AuthKitProvider` + `ConvexProviderWithAuthKit` (devMode for localStorage refresh tokens without a custom auth domain), `/callback` + Vercel SPA rewrites, header sign-in/out + profile. `ensureAccount` / `mergeGuest` / `getProfile` with server identity from `ctx.auth`; rate limits key on WorkOS subject when signed in; duel-finish stats once via `statsAppliedAt`. UI: compact last-cast gem, arena-aligned stats, brighter Cast button. Checks: `scripts/check-accounts.mts`. Convex features: auth, schema, mutations, queries (`convex/auth.config.ts`, `convex/players.ts`, `convex/rooms.ts`, `convex/spells.ts`, `convex/lib/identity.ts`, `convex/lib/stats.ts`, `src/main.tsx`, `src/ProfileScreen.tsx`, `vercel.json`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - 2b8ec5f + Trail #21 fixes, 5516b57 (PR #8)
 Session 7 — Duel the AI. Mastra rival Agent (`convex/ai/rivalAgent.ts`) on the same Gemini Flash-Lite path as the judge (`convex/ai/model.ts`) returns zod `{taunt,spell}`; spells go through `judgeCast` / `applyJudgement`. Difficulties Apprentice/Adept/Archmage with named rivals, server-side apprentice fizzle, Archmage counter-element hint, 1.5–3s thinking delay + AI watchdog, fallback spell lists in `scoring.ts`, vs-AI `aiWins`/`aiLosses` (not PvP streaks). Lobby illustrated mode tiles + compact play header; `scripts/check-ai.mts`. Convex features: schema, mutations, actions, scheduled functions (`convex/aiDuel.ts`, `convex/ai/runAiTurn.ts`, `convex/ai/rivals.ts`, `convex/judgement.ts`, `convex/lib/stats.ts`, `src/Lobby.tsx`, `src/AiDuelScreen.tsx`).
 
-### 2026-12-15 - working tree
+### 2026-12-15 - 310a79a + Trail #22 fixes, e6b959c (PR #9)
 Session 8 — real CC0 bed music. Replaced the synthesized ambient drone (pink-noise wind bed) with Vampire's Piano (TAD) for match screens and Catmint (Kistol) for lobby/profile/callback; OGG loops + MP3 fallback in `public/music/`, driven by `src/audio/music.ts` / `useMusicTrack` from App, mute-aware crossfade under SFX. Removed `startAmbient`/`stopAmbient` from the SFX bundle and offline `ambient_loop` render. Credits in README + this log. No Convex backend changes.
 
-### 2026-12-15 - working tree
+### 2026-12-15 - 2550b13 + Trail #23 fixes, 43b7836 (PR #10)
 Session 9 — Supermemory-powered announcer memory. After each finished PvP/AI duel (and notable epic+ practice casts), a `"use node"` internal action stores a short sanitized summary under namespace/container tag `spell-duel:player:<playerId>` (guest or WorkOS account id). Before LLM judging, recall top ~3–5 memories (~1.5s overall timeout across primary + merged-guest namespaces) into a delimited untrusted PLAYER HISTORY block used only for a narration rewrite after scoring; playful references by `{caster}` name only. Memory-aware casts skip the shared judgements cache write entirely (`shouldCache` / `memoryAware`) so one player's history never leaks to another. Supermemory failures fall back silently to existing narration. Evidence: SDK `supermemory@^5.1.3`, `SUPERMEMORY_API_KEY` via `process.env`, `scripts/check-memory.mts`. Convex features: actions, scheduled functions, schema (`convex/memory.ts`, `convex/memoryLog.ts`, `convex/lib/memoryText.ts`, `convex/lib/stats.ts`, `convex/judge.ts`, `convex/judgement.ts`, `convex/schema.ts`, `convex/testHelpers.ts`).
 
-### 2026-12-16 - working tree
+### 2026-12-16 - eeef2a9, bdbb51b (PR #11)
 Session 10 — remembered lines on cached spells, and a quiet fallback when Gemini is out. A human cache hit keeps the shared tier and multiplier (no scoring call) but still recalls that caster. If snippets come back and the player’s LLM budget allows, only the narration is personalized, and that line is never written onto the shared judgements row (`timesCast` still increments). AI casters stay on the generic template. Quota/429 opens a 10-minute server cooldown and other model errors open a 1-minute one, so the judge, rivals, and memory narration skip Gemini and use a varied local judge — epic-sounding spells can still reach epic from keywords. `check-judge` and `check-ai` accept `--offline` and, when the breaker is open, print `skipped: breaker open/quota` instead of failing. Convex features: schema, queries, mutations, actions (`convex/judge.ts`, `convex/judgement.ts`, `convex/llmBreaker.ts`, `convex/lib/tiers.ts`, `convex/lib/llmErrors.ts`, `convex/ai/runAiTurn.ts`, `convex/schema.ts`, `scripts/check-memory.mts`, `scripts/check-judge.mts`, `scripts/check-ai.mts`).
 
-### 2026-12-16 - working tree
+### 2026-12-16 - 97aeb33 (PR #12)
 Session 11 — a public hall of spells, plus loading, error, and phone polish. PvP and vs-AI are separate top-20 boards ranked by wins, then win rate, so a short perfect record does not outrank a longer one. Players with no decided match on that board, and AI rival rows, stay off. The lists use indexed membership fields (`pvpListed` / `aiListed`) so the query never scans the players table. A lobby tile and the profile open tabs for PvP and vs AI and highlight your row. Lobby, profile, the hall, and room join show a Summoning skeleton instead of a blank screen. Full rooms, missing rooms, and dropped connections get a banner with retry or a return to the lobby, and Sentry.ErrorBoundary catches a render crash with the same way back. Victory and defeat show final HP, the best cast of the match, and links to Profile and Leaderboard. Cast disables with a spinner while a spell is judging, the spell field focuses on your turn, and Enter still submits. The apprentice rival is titled Bramble the Moss Sprout; the key stays `bramble`. Narrow phones keep one or two lobby columns, a wrapping header, and a sticky cast bar above the keyboard. A 360px pass showed the lobby in two columns, a focused spell field with the cast bar stuck to the bottom, the profile and both hall tabs, and a missing-room banner with Retry. Convex features: schema, indexes, query (`convex/schema.ts`, `convex/leaderboard.ts`, `convex/lib/leaderboard.ts`, `convex/lib/stats.ts`, `src/LeaderboardScreen.tsx`, `src/main.tsx`).
+
+### 2026-12-17 - c06ab16, c1e2f10 (PR #12)
+Trail #25 review fixes for session 11: a one-off internal mutation, leaderboard:backfillBoardMembership, lists players whose stats predate the board fields (it ran on prod after deploy); the best cast is computed only for finished duels through the shared bestCastForPlayer; tier ranking moved to convex/lib/tierList.ts and is shared with the client; dead error-kind code was removed; and the last-cast read went back to 8 spells. Live check: leaderboards show existing players, with no console errors.
