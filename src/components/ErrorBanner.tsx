@@ -5,7 +5,7 @@ type Props = {
   backLabel?: string;
 };
 
-/** Friendly failure for room, rate-limit, and network errors. */
+/** Friendly failure for room and network errors. */
 export default function ErrorBanner({
   message,
   onRetry,

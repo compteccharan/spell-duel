@@ -7,7 +7,6 @@ import { START_HP, TURN_MS } from "./lib/constants";
 import { baseDamage, cacheKey, elementsForSpell } from "./lib/scoring";
 import { isTier, type Tier } from "./lib/tiers";
 import {
-  STATS_SPELL_LIMIT,
   WATCHDOG_MS,
   opponentId,
   statsForPlayer,
@@ -240,7 +239,7 @@ export const getRoom = query({
         .query("spells")
         .withIndex("by_duelId", (q) => q.eq("duelId", duel!._id))
         .order("desc")
-        .take(STATS_SPELL_LIMIT);
+        .take(8);
       const spell = recent.find(
         (s) => s.status === "applied" || s.status === "fizzled",
       );
