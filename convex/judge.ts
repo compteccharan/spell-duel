@@ -159,6 +159,43 @@ function logModelFailure(
   console.warn(`${logLabel} failed (${failure ?? "ignored"})`);
 }
 
+let judgeAgent: Agent | undefined;
+let narrationAgent: Agent | undefined;
+
+/**
+ * Judge and narration agents have fixed instructions and no Mastra memory.
+ * `generate` takes the prompt, schema, and model settings per call, so one
+ * instance per role is safe to reuse across casts (including concurrent ones).
+ */
+function mastraAgentFor(opts: {
+  agentId: string;
+  agentName: string;
+  instructions: string;
+}): Agent {
+  if (opts.agentId === "spell-duel-judge") {
+    return (judgeAgent ??= new Agent({
+      id: opts.agentId,
+      name: opts.agentName,
+      instructions: opts.instructions,
+      model: MODEL_ID,
+    }));
+  }
+  if (opts.agentId === "spell-duel-narration-memory") {
+    return (narrationAgent ??= new Agent({
+      id: opts.agentId,
+      name: opts.agentName,
+      instructions: opts.instructions,
+      model: MODEL_ID,
+    }));
+  }
+  return new Agent({
+    id: opts.agentId,
+    name: opts.agentName,
+    instructions: opts.instructions,
+    model: MODEL_ID,
+  });
+}
+
 async function generateWithMastra<T>(
   opts: StructuredEngineOpts<T>,
 ): Promise<EngineCall<T>> {
@@ -166,12 +203,7 @@ async function generateWithMastra<T>(
     return { value: opts.stubValue, failure: null };
   }
   try {
-    const agent = new Agent({
-      id: opts.agentId,
-      name: opts.agentName,
-      instructions: opts.instructions,
-      model: MODEL_ID,
-    });
+    const agent = mastraAgentFor(opts);
     const result = await withTimeout(
       agent.generate(opts.prompt, {
         structuredOutput: { schema: opts.schema },
@@ -522,6 +554,7 @@ export const judgeCast = internalAction({
       baseDamage: number;
       duelId: string | null;
       playerId: Id<"players"> | null;
+      breakerOpen: boolean;
       cached: {
         tier: Tier;
         multiplier: number;
@@ -536,7 +569,7 @@ export const judgeCast = internalAction({
     }
 
     const opponentName = cast.opponentName || DEFAULT_OPPONENT_NAME;
-    const breakerOpen = await isLlmBreakerOpen(ctx);
+    const breakerOpen = cast.breakerOpen;
     const denyModel =
       breakerOpen ||
       args.forceDenyLlm === true ||
@@ -624,7 +657,8 @@ export const judgeCast = internalAction({
             rateLimitKey: cast.rateLimitKey ?? undefined,
           });
 
-      // Recall in parallel with budget — sits inside the judge deadline.
+      // Recall overlaps scoring. Snippets are narration-only and stay out of
+      // the judge prompt, so tier and multiplier are unchanged.
       const recallPromise = snippetsForCast(
         ctx,
         cast,
@@ -632,29 +666,37 @@ export const judgeCast = internalAction({
         args.forceMemorySnippets,
       );
 
-      const [budget, memorySnippets] = await Promise.all([
-        budgetPromise,
-        recallPromise,
-      ]);
-
+      const budget = await budgetPromise;
       const allowLlm = cast.isAiCaster ? cast.allowLlm : budget.allowLlm;
 
-      // Score WITHOUT memory so history cannot steer tier/multiplier.
+      // Override snippets and AI recalls resolve during the budget hop.
+      // A live recall usually has not. Hold the narration reserve until we
+      // know history is empty, so a slow score still leaves that window.
+      const knownSnippets = await Promise.race<string[] | undefined>([
+        recallPromise,
+        Promise.resolve(undefined),
+      ]);
+      const reserveNarration =
+        !cast.isAiCaster &&
+        allowLlm &&
+        (knownSnippets === undefined || knownSnippets.length > 0);
       const remainingForScore = deadline - Date.now();
-      const scoreDeadline =
-        memorySnippets.length > 0 && !cast.isAiCaster
-          ? Date.now() +
-            Math.max(MIN_ENGINE_MS, remainingForScore - NARRATION_RESERVE_MS)
-          : deadline;
-      const result = await runJudge(
-        ctx,
-        cast.text,
-        cast.casterName,
-        cast.baseDamage,
-        allowLlm,
-        opponentName,
-        scoreDeadline,
-      );
+      const scoreDeadline = reserveNarration
+        ? Date.now() +
+          Math.max(MIN_ENGINE_MS, remainingForScore - NARRATION_RESERVE_MS)
+        : deadline;
+      const [result, memorySnippets] = await Promise.all([
+        runJudge(
+          ctx,
+          cast.text,
+          cast.casterName,
+          cast.baseDamage,
+          allowLlm,
+          opponentName,
+          scoreDeadline,
+        ),
+        recallPromise,
+      ]);
       judgement = result.judgement;
       engine = result.engine;
 

@@ -35,6 +35,7 @@ import {
   applyPracticeSpellStats,
 } from "./lib/stats";
 import { scheduleAiThinking } from "./lib/aiSchedule";
+import { readLlmBreakerSnapshot } from "./llmBreaker";
 
 const RATE_WINDOW_MS = 60_000;
 const GUEST_LLM_PER_MIN = 12;
@@ -142,10 +143,20 @@ export const getCastContext = internalQuery({
             )
             .unique();
 
+    const status = spell.status ?? "applied";
+    // Pending casts need the breaker in this same snapshot. Settled casts
+    // return before the judge reads it, so skip the extra lookup.
+    const breakerOpen =
+      status === "applied" || status === "fizzled"
+        ? false
+        : (await readLlmBreakerSnapshot(ctx)).open;
+
     return {
       spellId: spell._id,
       text: spell.text,
-      status: spell.status ?? "applied",
+      status,
+      /** Gemini cooldown is in the future. Pending casts only. */
+      breakerOpen,
       casterName,
       opponentName,
       guestId,
