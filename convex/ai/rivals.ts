@@ -37,7 +37,7 @@ export const AI_RIVALS: readonly AiRival[] = [
   },
   {
     key: "bramble",
-    name: "Bramble the Moss Adept",
+    name: "Bramble the Moss Sprout",
     favoriteElement: "nature",
     voice:
       "Cheerful nature apprentice. Root-and-bloom metaphors, slightly clumsy bravado. Playful, never cruel.",

@@ -29,6 +29,7 @@ import {
   rateLimitKeyForPlayer,
   resolveActor,
 } from "./lib/identity";
+import { aiBoardPatch, pvpBoardPatch } from "./lib/leaderboard";
 import { nameKey } from "./lib/names";
 import { sanitizeNarration } from "./lib/tiers";
 import {
@@ -61,7 +62,9 @@ async function ensureAiPlayer(
       !existing.isAi ||
       existing.aiRivalKey !== rival.key ||
       existing.guestId != null ||
-      existing.isGuest;
+      existing.isGuest ||
+      existing.pvpListed === true ||
+      existing.aiListed === true;
     if (needsPatch) {
       await ctx.db.patch(existing._id, {
         displayName: rival.name,
@@ -72,6 +75,8 @@ async function ensureAiPlayer(
         isGuest: false,
         guestId: undefined,
         updatedAt: Date.now(),
+        ...pvpBoardPatch(true, existing.wins ?? 0, existing.losses ?? 0),
+        ...aiBoardPatch(true, existing.aiWins ?? 0, existing.aiLosses ?? 0),
       });
     }
     return existing._id;
@@ -84,6 +89,8 @@ async function ensureAiPlayer(
     isAi: true,
     aiRivalKey: rival.key,
     ...newPlayerDefaults(),
+    ...pvpBoardPatch(true, 0, 0),
+    ...aiBoardPatch(true, 0, 0),
     avatar: rival.favoriteElement,
   });
 }

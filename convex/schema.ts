@@ -56,13 +56,25 @@ export default defineSchema({
     bestSpellDamage: v.optional(v.number()),
     currentWinStreak: v.optional(v.number()),
     bestWinStreak: v.optional(v.number()),
+    /**
+     * PvP board membership: true only for humans with a decided win or loss.
+     * Indexed with wins then win-rate basis points so the top 20 is a bounded
+     * index read. Win rate breaks ties; it is not the primary rank.
+     */
+    pvpListed: v.optional(v.boolean()),
+    pvpWinRateBps: v.optional(v.number()),
+    /** Vs-AI board. Separate from PvP wins/streaks. */
+    aiListed: v.optional(v.boolean()),
+    aiWinRateBps: v.optional(v.number()),
     /** element → cast count for favorite element. */
     elementCounts: v.optional(v.record(v.string(), v.number())),
   })
     .index("by_workosUserId", ["workosUserId"])
     .index("by_guestId", ["guestId"])
     .index("by_nameLower", ["nameLower"])
-    .index("by_aiRivalKey", ["aiRivalKey"]),
+    .index("by_aiRivalKey", ["aiRivalKey"])
+    .index("by_pvp_board", ["pvpListed", "wins", "pvpWinRateBps"])
+    .index("by_ai_board", ["aiListed", "aiWins", "aiWinRateBps"]),
 
   /**
    * Indexed claim that a browser guestId was merged into an account.

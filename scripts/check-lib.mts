@@ -10,6 +10,11 @@ import {
   classifyLlmError,
 } from "../convex/lib/llmErrors.ts";
 import {
+  aiBoardPatch,
+  pvpBoardPatch,
+  winRateBps,
+} from "../convex/lib/leaderboard.ts";
+import {
   CASTER_TOKEN,
   DEFAULT_OPPONENT_NAME,
   OPPONENT_TOKEN,
@@ -279,6 +284,30 @@ import {
   assert.equal(breakerKindAfterEngines("error", null), null);
   assert.equal(breakerKindAfterEngines(null, "error"), null);
   assert.equal(breakerKindAfterEngines(null, "quota"), "quota");
+}
+
+{
+  // Wins first, win rate only breaks ties. AI seats and 0–0 records stay off.
+  const rows = [
+    { name: "alpha", wins: 20, losses: 20, ai: false },
+    { name: "bravo", wins: 40, losses: 10, ai: false },
+    { name: "gamma", wins: 20, losses: 0, ai: false },
+    { name: "rival", wins: 999, losses: 0, ai: true },
+    { name: "zero", wins: 0, losses: 0, ai: false },
+  ];
+  // Membership only; ordering is covered against the real index in check-leaderboard.
+  const listed = rows
+    .filter((row) => pvpBoardPatch(row.ai, row.wins, row.losses).pvpListed)
+    .map((row) => row.name)
+    .sort();
+  assert.deepEqual(listed, ["alpha", "bravo", "gamma"]);
+  assert.equal(pvpBoardPatch(true, 10, 0).pvpListed, false);
+  assert.equal(pvpBoardPatch(false, 0, 0).pvpListed, false);
+  assert.equal(aiBoardPatch(false, 3, 1).aiListed, true);
+  assert.equal(aiBoardPatch(true, 9, 0).aiListed, false);
+  // A huge AI record must not change the PvP sort key.
+  assert.equal(pvpBoardPatch(false, 2, 1).pvpWinRateBps, winRateBps(2, 1));
+  assert.equal(winRateBps(1, 1), 5000);
 }
 
 console.log("check-lib: ok");

@@ -6,18 +6,24 @@ import { ConvexReactClient } from "convex/react";
 import { ConvexProviderWithAuthKit } from "@convex-dev/workos";
 import "./index.css";
 import App from "./App.tsx";
+import ArenaErrorFallback from "./components/ArenaErrorFallback";
 import { savePendingRoom, takePendingRoom } from "./lib/guest";
 
-Sentry.init({
-  dsn: import.meta.env.VITE_SENTRY_DSN,
-  integrations: [
-    Sentry.browserTracingIntegration(),
-    Sentry.replayIntegration(),
-  ],
-  tracesSampleRate: 1.0,
-  replaysSessionSampleRate: 0.1,
-  replaysOnErrorSampleRate: 1.0,
-});
+if (!Sentry.getClient()) {
+  const release = import.meta.env.VITE_VERCEL_GIT_COMMIT_SHA?.trim();
+  Sentry.init({
+    dsn: import.meta.env.VITE_SENTRY_DSN,
+    environment: import.meta.env.PROD ? "production" : "development",
+    ...(release ? { release } : {}),
+    integrations: [
+      Sentry.browserTracingIntegration(),
+      Sentry.replayIntegration(),
+    ],
+    tracesSampleRate: 1.0,
+    replaysSessionSampleRate: 0.1,
+    replaysOnErrorSampleRate: 1.0,
+  });
+}
 
 const convex = new ConvexReactClient(import.meta.env.VITE_CONVEX_URL as string);
 
@@ -60,6 +66,11 @@ createRoot(document.getElementById("root")!, {
   onRecoverableError: Sentry.reactErrorHandler(),
 }).render(
   <StrictMode>
+    <Sentry.ErrorBoundary
+      fallback={({ resetError }) => (
+        <ArenaErrorFallback resetError={resetError} />
+      )}
+    >
     <AuthKitProvider
       clientId={clientId}
       redirectUri={redirectUri}
@@ -70,5 +81,6 @@ createRoot(document.getElementById("root")!, {
         <App />
       </ConvexProviderWithAuthKit>
     </AuthKitProvider>
+    </Sentry.ErrorBoundary>
   </StrictMode>,
 );

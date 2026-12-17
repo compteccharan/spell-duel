@@ -1,14 +1,19 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { getGuestId } from "./lib/guest";
-import { CAST_FIZZLE, errorMessage } from "./lib/ui";
+import { CAST_FIZZLE } from "./lib/ui";
+import { classifyClientError } from "./lib/friendlyError";
 import { resolveCastElement } from "./lib/elements";
 import TurnTimer from "./components/TurnTimer";
 import AuthBar from "./components/AuthBar";
 import CompactPlayHeader from "./components/CompactPlayHeader";
 import MuteToggle from "./components/MuteToggle";
 import DuelArenaBlock from "./components/DuelArenaBlock";
+import CastButton from "./components/CastButton";
+import ErrorBanner from "./components/ErrorBanner";
+import MatchResult from "./components/MatchResult";
+import Summoning from "./components/Summoning";
 import { playCast, playFizzle, playUiClick } from "./audio/sfx";
 import { useDuelPresentation } from "./lib/useDuelPresentation";
 
@@ -17,6 +22,7 @@ type Props = {
   displayName: string;
   onLeave: () => void;
   onProfile?: () => void;
+  onLeaderboard?: () => void;
 };
 
 function roomLink(code: string): string {
@@ -30,6 +36,7 @@ export default function RoomScreen({
   displayName,
   onLeave,
   onProfile,
+  onLeaderboard,
 }: Props) {
   const [guestId] = useState(() => getGuestId());
   const room = useQuery(api.rooms.getRoom, { code, guestId });
@@ -39,11 +46,14 @@ export default function RoomScreen({
   const leaveRoom = useMutation(api.rooms.leaveRoom);
 
   const [joined, setJoined] = useState(false);
+  const [joinAttempt, setJoinAttempt] = useState(0);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [spell, setSpell] = useState("");
   const [busy, setBusy] = useState(false);
   const [castError, setCastError] = useState<string | null>(null);
+  const [castBanner, setCastBanner] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
+  const spellRef = useRef<HTMLInputElement>(null);
 
   const presentation = useDuelPresentation(room ?? undefined, {
     waitForCastBaseline: true,
@@ -70,14 +80,16 @@ export default function RoomScreen({
         }
       } catch (err) {
         if (!cancelled) {
-          setJoinError(errorMessage(err, "Could not join room."));
+          setJoinError(
+            classifyClientError(err, "Could not join room.").message,
+          );
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [room, code, guestId, displayName, joinRoom]);
+  }, [room, code, guestId, displayName, joinRoom, joinAttempt]);
 
   async function onCopyLink() {
     playUiClick();
@@ -96,6 +108,7 @@ export default function RoomScreen({
     if (busy || !spell.trim()) return;
     setBusy(true);
     setCastError(null);
+    setCastBanner(null);
     playCast(resolveCastElement(null, spell));
     try {
       await castInRoom({
@@ -106,7 +119,9 @@ export default function RoomScreen({
       setSpell("");
     } catch (err) {
       playFizzle();
-      setCastError(errorMessage(err, CAST_FIZZLE));
+      const friendly = classifyClientError(err, CAST_FIZZLE);
+      if (friendly.banner) setCastBanner(friendly.message);
+      else setCastError(friendly.message);
     } finally {
       setBusy(false);
     }
@@ -117,11 +132,14 @@ export default function RoomScreen({
     presentation.resetPresentation();
     setBusy(true);
     setCastError(null);
+    setCastBanner(null);
     setSpell("");
     try {
       await rematch({ roomCode: code, guestId });
     } catch (err) {
-      setCastError(errorMessage(err, "Rematch failed."));
+      const friendly = classifyClientError(err, "Rematch failed.");
+      if (friendly.banner) setCastBanner(friendly.message);
+      else setCastError(friendly.message);
     } finally {
       setBusy(false);
     }
@@ -137,6 +155,19 @@ export default function RoomScreen({
     onLeave();
   }
 
+  const focusTurn = Boolean(
+    room &&
+      room.yourPlayerId &&
+      room.duel &&
+      room.duel.status === "active" &&
+      room.duel.turnPlayerId === room.yourPlayerId &&
+      !room.duel.pendingCastId &&
+      !busy,
+  );
+  useEffect(() => {
+    if (focusTurn) spellRef.current?.focus();
+  }, [focusTurn]);
+
   if (joinError) {
     return (
       <div className="duel-shell">
@@ -146,13 +177,15 @@ export default function RoomScreen({
           <p className="tagline">Room error</p>
           <AuthBar onProfile={onProfile} pendingRoomCode={code} />
         </header>
-        <div className="result-panel">
-          <h1 className="result-title">Room error</h1>
-          <p className="result-sub">{joinError}</p>
-          <button type="button" className="cast-btn" onClick={onLeave}>
-            Back to lobby
-          </button>
-        </div>
+        <ErrorBanner
+          message={joinError}
+          onRetry={() => {
+            setJoinError(null);
+            setJoined(false);
+            setJoinAttempt((n) => n + 1);
+          }}
+          onBack={onLeave}
+        />
       </div>
     );
   }
@@ -166,6 +199,7 @@ export default function RoomScreen({
           onProfile={onProfile}
           pendingRoomCode={code}
         />
+        <Summoning label="Summoning the room..." />
       </div>
     );
   }
@@ -179,13 +213,10 @@ export default function RoomScreen({
           onProfile={onProfile}
           pendingRoomCode={code}
         />
-        <div className="result-panel">
-          <h1 className="result-title">Room not found</h1>
-          <p className="result-sub">That code does not match an open room.</p>
-          <button type="button" className="cast-btn" onClick={onLeave}>
-            Back to lobby
-          </button>
-        </div>
+        <ErrorBanner
+          message="No open room matches that code."
+          onBack={onLeave}
+        />
       </div>
     );
   }
@@ -233,24 +264,33 @@ export default function RoomScreen({
       );
     }
 
-    if (iWon) {
-      const forfeited = duel?.endReason === "forfeit";
+    if (iWon && duel) {
+      const forfeited = duel.endReason === "forfeit";
+      const iAmHost = me === room.host?.playerId;
+      const myName = iAmHost
+        ? (room.host?.displayName ?? "You")
+        : (room.challenger?.displayName ?? "You");
+      const foeName = iAmHost
+        ? (room.challenger?.displayName ?? "Rival")
+        : (room.host?.displayName ?? "Rival");
       return (
-        <div className="duel-shell">
-          <MuteToggle />
-          <div className="result-panel">
-            <p className="brand">Spell Duel</p>
-            <h1 className="result-title">Victory</h1>
-            <p className="result-sub">
-              {forfeited
-                ? "Your rival left the duel (forfeit)."
-                : "Your rival left the room."}
-            </p>
-            <button type="button" className="cast-btn" onClick={onLeave}>
-              Back to lobby
-            </button>
-          </div>
-        </div>
+        <MatchResult
+          title="Victory"
+          subtitle={
+            forfeited
+              ? "Your rival left the duel (forfeit)."
+              : "Your rival left the room."
+          }
+          myLabel={myName}
+          foeLabel={foeName}
+          myHp={iAmHost ? duel.player1Hp : duel.player2Hp}
+          foeHp={iAmHost ? duel.player2Hp : duel.player1Hp}
+          bestCast={room.bestCast}
+          onLeave={onLeave}
+          leaveLabel="Back to lobby"
+          onProfile={onProfile}
+          onLeaderboard={onLeaderboard}
+        />
       );
     }
 
@@ -331,38 +371,28 @@ export default function RoomScreen({
   const inputLocked = busy || !myTurn || pending;
 
   if (finished) {
+    const myName = iAmHost ? hostName : foeName;
+    const theirName = iAmHost ? foeName : hostName;
     return (
-      <div className="duel-shell">
-        <MuteToggle />
-        <div className="result-panel" data-testid="result-banner">
-          <p className="brand">Spell Duel</p>
-          <h1 className="result-title">{iWon ? "Victory" : "Defeat"}</h1>
-          <p className="result-sub">
-            {iWon
-              ? "Your rival falls. Rematch when ready."
-              : "Your rival lands the last blow."}
-          </p>
-          <div className="lobby-actions">
-            <button
-              type="button"
-              className="cast-btn"
-              data-testid="rematch-button"
-              disabled={busy}
-              onClick={onRematch}
-            >
-              Rematch
-            </button>
-            <button type="button" className="ghost-btn" onClick={onBack}>
-              Leave
-            </button>
-          </div>
-          {castError ? (
-            <p className="cast-error" role="alert">
-              {castError}
-            </p>
-          ) : null}
-        </div>
-      </div>
+      <MatchResult
+        title={iWon ? "Victory" : "Defeat"}
+        subtitle={
+          iWon
+            ? "Your rival falls. Rematch when ready."
+            : "Your rival lands the last blow."
+        }
+        myLabel={myName}
+        foeLabel={theirName}
+        myHp={myHp}
+        foeHp={foeHp}
+        bestCast={room.bestCast}
+        onRematch={onRematch}
+        rematchDisabled={busy}
+        onLeave={onBack}
+        onProfile={onProfile}
+        onLeaderboard={onLeaderboard}
+        error={castBanner ?? castError}
+      />
     );
   }
 
@@ -443,42 +473,45 @@ export default function RoomScreen({
         foeSpriteKind="rival"
       />
 
-      <form className="cast-form" onSubmit={onCast}>
-        <label className="sr-only" htmlFor="room-spell-input">
-          Spell text
-        </label>
-        <input
-          id="room-spell-input"
-          data-testid="spell-input"
-          className="spell-input"
-          type="text"
-          autoComplete="off"
-          maxLength={200}
-          placeholder={
-            pending
-              ? "Judging spell..."
-              : myTurn
-                ? "fire ice bolt…"
-                : "Opponent's turn"
-          }
-          value={spell}
-          disabled={inputLocked}
-          onChange={(e) => setSpell(e.target.value)}
-        />
-        <button
-          type="submit"
-          className="cast-btn"
-          data-testid="cast-button"
-          disabled={inputLocked || !spell.trim()}
-        >
-          Cast
-        </button>
-      </form>
-      {castError ? (
-        <p className="cast-error" role="alert">
-          {castError}
-        </p>
-      ) : null}
+      <div className="cast-dock">
+        <form className="cast-form" onSubmit={onCast}>
+          <label className="sr-only" htmlFor="room-spell-input">
+            Spell text
+          </label>
+          <input
+            ref={spellRef}
+            id="room-spell-input"
+            data-testid="spell-input"
+            className="spell-input"
+            type="text"
+            autoComplete="off"
+            enterKeyHint="go"
+            maxLength={200}
+            placeholder={
+              pending
+                ? "Judging spell..."
+                : myTurn
+                  ? "fire ice bolt…"
+                  : "Opponent's turn"
+            }
+            value={spell}
+            disabled={inputLocked}
+            onChange={(e) => setSpell(e.target.value)}
+          />
+          <CastButton
+            judging={pending || busy}
+            disabled={inputLocked || !spell.trim()}
+          />
+        </form>
+        {castBanner ? (
+          <ErrorBanner message={castBanner} onRetry={() => void onCast()} />
+        ) : null}
+        {castError ? (
+          <p className="cast-error" role="alert">
+            {castError}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

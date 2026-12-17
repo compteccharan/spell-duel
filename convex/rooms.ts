@@ -12,6 +12,7 @@ import {
   statsForPlayer,
   type PlayerStats,
 } from "./lib/duel";
+import { bestCastForPlayer, isBetterSpell } from "./lib/stats";
 import { isValidRoomCode } from "./lib/roomCode";
 import {
   ensureActorPlayer,
@@ -200,6 +201,14 @@ export const getRoom = query({
       elements: string[];
     } | null = null;
 
+    let bestCast: {
+      text: string;
+      damage: number;
+      tier: Tier | null;
+      casterName: string;
+      casterPlayerId: Id<"players">;
+    } | null = null;
+
     let pendingCast: {
       spellId: Id<"spells">;
       text: string;
@@ -248,6 +257,31 @@ export const getRoom = query({
           status: spell.status ?? "applied",
           elements: spell.elements ?? [],
         };
+      }
+
+      // Only the result screen shows the best cast, so skip it during play.
+      if (duel.status === "finished" || room.status === "closed") {
+        const seats = [duel.player1Id, duel.player2Id];
+        let bestSeat: Id<"players"> | null = null;
+        let best: { text: string; tier: Tier | null; damage: number } | null =
+          null;
+        for (const seat of seats) {
+          const cand = await bestCastForPlayer(ctx, duel._id, seat);
+          if (cand && (!best || isBetterSpell(cand, best))) {
+            best = cand;
+            bestSeat = seat;
+          }
+        }
+        if (best && bestSeat) {
+          const caster = await ctx.db.get(bestSeat);
+          bestCast = {
+            text: best.text,
+            damage: best.damage,
+            tier: best.tier,
+            casterName: caster?.displayName ?? "Wizard",
+            casterPlayerId: bestSeat,
+          };
+        }
       }
 
       const [player1, player2] = await Promise.all([
@@ -303,6 +337,7 @@ export const getRoom = query({
           }
         : null,
       lastCast,
+      bestCast,
       pendingCast,
       stats,
       startHp: START_HP,

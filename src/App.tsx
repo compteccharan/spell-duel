@@ -4,6 +4,7 @@ import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import AiDuelScreen from "./AiDuelScreen";
 import DuelScreen from "./DuelScreen";
+import LeaderboardScreen from "./LeaderboardScreen";
 import Lobby from "./Lobby";
 import ProfileScreen from "./ProfileScreen";
 import RoomScreen from "./RoomScreen";
@@ -23,10 +24,27 @@ type PlayScreen =
   | { kind: "ai"; code: string }
   | { kind: "room"; code: string };
 
+type ProfileScreenState = { kind: "profile"; returnTo: PlayScreen };
+
 type Screen =
   | PlayScreen
-  | { kind: "profile"; returnTo: PlayScreen }
+  | ProfileScreenState
+  | {
+      kind: "leaderboard";
+      returnTo: PlayScreen | ProfileScreenState;
+    }
   | { kind: "callback" };
+
+function activeRoom(
+  screen: Screen,
+): { code: string; mode: "room" | "ai" } | null {
+  if (screen.kind === "room") return { code: screen.code, mode: "room" };
+  if (screen.kind === "ai") return { code: screen.code, mode: "ai" };
+  if (screen.kind === "profile" || screen.kind === "leaderboard") {
+    return activeRoom(screen.returnTo);
+  }
+  return null;
+}
 
 function readRoomFromUrl(): { code: string; mode: "room" | "ai" } | null {
   const params = new URLSearchParams(window.location.search);
@@ -180,17 +198,10 @@ export default function App() {
   }, [screen.kind, isLoading, user]);
 
   useEffect(() => {
-    if (screen.kind === "room") setRoomInUrl(screen.code, "room");
-    else if (screen.kind === "ai") setRoomInUrl(screen.code, "ai");
-    else if (
-      screen.kind === "profile" &&
-      (screen.returnTo.kind === "room" || screen.returnTo.kind === "ai")
-    ) {
-      setRoomInUrl(
-        screen.returnTo.code,
-        screen.returnTo.kind === "ai" ? "ai" : "room",
-      );
-    } else if (screen.kind !== "callback") setRoomInUrl(null);
+    if (screen.kind === "callback") return;
+    const room = activeRoom(screen);
+    if (room) setRoomInUrl(room.code, room.mode);
+    else setRoomInUrl(null);
   }, [screen]);
 
   useEffect(() => {
@@ -242,6 +253,24 @@ export default function App() {
         </header>
       </div>
     );
+  } else if (screen.kind === "leaderboard") {
+    const back = screen.returnTo;
+    body = (
+      <LeaderboardScreen
+        onBack={() => setScreen(back)}
+        backLabel={
+          back.kind === "profile"
+            ? "Back to profile"
+            : back.kind === "room"
+              ? "Back to room"
+              : back.kind === "practice"
+                ? "Back to practice"
+                : back.kind === "ai"
+                  ? "Back to AI duel"
+                  : "Back to lobby"
+        }
+      />
+    );
   } else if (screen.kind === "profile") {
     const back = screen.returnTo;
     body = (
@@ -256,6 +285,9 @@ export default function App() {
                 ? "Back to AI duel"
                 : "Back to lobby"
         }
+        onLeaderboard={() =>
+          setScreen({ kind: "leaderboard", returnTo: screen })
+        }
       />
     );
   } else if (screen.kind === "practice") {
@@ -265,6 +297,12 @@ export default function App() {
         onBack={() => setScreen({ kind: "lobby" })}
         onProfile={() =>
           setScreen({ kind: "profile", returnTo: { kind: "practice" } })
+        }
+        onLeaderboard={() =>
+          setScreen({
+            kind: "leaderboard",
+            returnTo: { kind: "practice" },
+          })
         }
       />
     );
@@ -276,6 +314,12 @@ export default function App() {
         onProfile={() =>
           setScreen({
             kind: "profile",
+            returnTo: { kind: "ai", code: screen.code },
+          })
+        }
+        onLeaderboard={() =>
+          setScreen({
+            kind: "leaderboard",
             returnTo: { kind: "ai", code: screen.code },
           })
         }
@@ -293,6 +337,12 @@ export default function App() {
             returnTo: { kind: "room", code: screen.code },
           })
         }
+        onLeaderboard={() =>
+          setScreen({
+            kind: "leaderboard",
+            returnTo: { kind: "room", code: screen.code },
+          })
+        }
       />
     );
   } else {
@@ -306,6 +356,9 @@ export default function App() {
         onEnterRoom={(code) => setScreen({ kind: "room", code })}
         onProfile={() =>
           setScreen({ kind: "profile", returnTo: { kind: "lobby" } })
+        }
+        onLeaderboard={() =>
+          setScreen({ kind: "leaderboard", returnTo: { kind: "lobby" } })
         }
       />
     );

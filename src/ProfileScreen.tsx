@@ -4,12 +4,14 @@ import { api } from "../convex/_generated/api";
 import { ElementSigil, TierFrame, type SpellTier } from "./assets-slots";
 import AuthBar from "./components/AuthBar";
 import MuteToggle from "./components/MuteToggle";
+import Summoning from "./components/Summoning";
 import { getDisplayName, getGuestId } from "./lib/guest";
 import { playUiClick } from "./audio/sfx";
 
 type Props = {
   onBack: () => void;
   backLabel?: string;
+  onLeaderboard?: () => void;
 };
 
 function fmtDate(ms: number): string {
@@ -27,6 +29,7 @@ function fmtDate(ms: number): string {
 export default function ProfileScreen({
   onBack,
   backLabel = "Back to lobby",
+  onLeaderboard,
 }: Props) {
   const [guestId] = useState(() => getGuestId());
   const ensureGuest = useMutation(api.players.ensureGuest);
@@ -43,20 +46,35 @@ export default function ProfileScreen({
         <p className="brand">Spell Duel</p>
         <p className="tagline">Arcane dossier</p>
         <AuthBar showProfileLink={false} />
-        <button
-          type="button"
-          className="ghost-btn"
-          onClick={() => {
-            playUiClick();
-            onBack();
-          }}
-        >
-          {backLabel}
-        </button>
+        <div className="header-actions">
+          {onLeaderboard ? (
+            <button
+              type="button"
+              className="ghost-btn"
+              data-testid="leaderboard-link"
+              onClick={() => {
+                playUiClick();
+                onLeaderboard();
+              }}
+            >
+              Leaderboard
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => {
+              playUiClick();
+              onBack();
+            }}
+          >
+            {backLabel}
+          </button>
+        </div>
       </header>
 
-      {!profile ? (
-        <p className="lobby-hint">Loading profile…</p>
+      {profile === undefined || profile === null ? (
+        <Summoning label="Summoning dossier..." />
       ) : (
         <div className="profile-panel">
           <div className="profile-identity">

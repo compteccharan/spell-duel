@@ -3,7 +3,9 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { getGuestId, newMatchId, playerKey } from "./lib/guest";
-import { CAST_FIZZLE, errorMessage, type FloatNum } from "./lib/ui";
+import { CAST_FIZZLE, type FloatNum } from "./lib/ui";
+import { classifyClientError } from "./lib/friendlyError";
+import { isBetterCast } from "./lib/castRank";
 import {
   impactFxForElement,
   resolveCastElement,
@@ -17,6 +19,9 @@ import ImpactFx from "./components/ImpactFx";
 import AnnouncerReveal from "./components/AnnouncerReveal";
 import CompactPlayHeader from "./components/CompactPlayHeader";
 import MuteToggle from "./components/MuteToggle";
+import CastButton from "./components/CastButton";
+import ErrorBanner from "./components/ErrorBanner";
+import MatchResult from "./components/MatchResult";
 import {
   ElementSigil,
   type SpellTier,
@@ -38,6 +43,7 @@ type Props = {
   onBack?: () => void;
   displayName?: string;
   onProfile?: () => void;
+  onLeaderboard?: () => void;
 };
 
 type LastPracticeCast = {
@@ -53,6 +59,7 @@ export default function DuelScreen({
   onBack,
   displayName = "Wizard",
   onProfile,
+  onLeaderboard,
 }: Props) {
   const castSpell = useMutation(api.spells.castSpell);
   const [guestId] = useState(() => getGuestId());
@@ -67,7 +74,10 @@ export default function DuelScreen({
   const [floats, setFloats] = useState<FloatNum[]>([]);
   const [echoHint, setEchoHint] = useState(false);
   const [castError, setCastError] = useState<string | null>(null);
+  const [castBanner, setCastBanner] = useState<string | null>(null);
   const [lastCast, setLastCast] = useState<LastPracticeCast | null>(null);
+  const [bestCast, setBestCast] = useState<LastPracticeCast | null>(null);
+  const spellRef = useRef<HTMLInputElement>(null);
   const [fxElement, setFxElement] = useState<SpellElementId | null>(null);
   const [shake, setShake] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -125,7 +135,9 @@ export default function DuelScreen({
     setJudging(false);
     setEchoHint(false);
     setCastError(null);
+    setCastBanner(null);
     setLastCast(null);
+    setBestCast(null);
     setPendingSpellId(null);
     appliedRef.current = null;
     resultSoundRef.current = false;
@@ -154,6 +166,9 @@ export default function DuelScreen({
     // Keep busy/input locked until retaliation (or KO) completes.
     setPendingSpellId(null);
     setLastCast(judged);
+    setBestCast((prev) =>
+      !prev || isBetterCast(judged, prev) ? judged : prev,
+    );
     setSpell("");
     setRevealKey((k) => k + 1);
 
@@ -230,6 +245,7 @@ export default function DuelScreen({
     setJudging(true);
     setEchoHint(false);
     setCastError(null);
+    setCastBanner(null);
     playCast(resolveCastElement(null, text));
 
     try {
@@ -243,50 +259,47 @@ export default function DuelScreen({
       setPendingSpellId(spellId);
     } catch (error) {
       playFizzle();
-      setCastError(errorMessage(error, CAST_FIZZLE));
+      const friendly = classifyClientError(error, CAST_FIZZLE);
+      if (friendly.banner) setCastBanner(friendly.message);
+      else setCastError(friendly.message);
       setJudging(false);
       setBusy(false);
     }
   }
 
+  useEffect(() => {
+    if (phase === "fighting" && !busy && !judging && !pendingSpellId) {
+      spellRef.current?.focus();
+    }
+  }, [phase, busy, judging, pendingSpellId]);
+
   if (phase !== "fighting") {
     return (
-      <div className="duel-shell">
-        <MuteToggle />
-        <div className="result-panel" data-testid="result-banner">
-          <p className="brand">Spell Duel</p>
-          <h1 className="result-title">
-            {phase === "won" ? "Victory" : "Defeat"}
-          </h1>
-          <p className="result-sub">
-            {phase === "won"
-              ? "The Dummy falls. Your spellcraft holds."
-              : "The Dummy lands the last blow."}
-          </p>
-          <div className="lobby-actions">
-            <button
-              type="button"
-              className="cast-btn"
-              data-testid="rematch-button"
-              onClick={rematch}
-            >
-              Rematch
-            </button>
-            {onBack ? (
-              <button
-                type="button"
-                className="ghost-btn"
-                onClick={() => {
-                  playUiClick();
-                  onBack();
-                }}
-              >
-                Lobby
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </div>
+      <MatchResult
+        title={phase === "won" ? "Victory" : "Defeat"}
+        subtitle={
+          phase === "won"
+            ? "The Dummy falls. Your spellcraft holds."
+            : "The Dummy lands the last blow."
+        }
+        myLabel={displayName}
+        foeLabel="Dummy"
+        myHp={youHp}
+        foeHp={dummyHp}
+        bestCast={bestCast}
+        onRematch={rematch}
+        onLeave={
+          onBack
+            ? () => {
+                playUiClick();
+                onBack();
+              }
+            : undefined
+        }
+        leaveLabel="Lobby"
+        onProfile={onProfile}
+        onLeaderboard={onLeaderboard}
+      />
     );
   }
 
@@ -421,45 +434,48 @@ export default function DuelScreen({
         </div>
       ) : null}
 
-      <form className="cast-form" onSubmit={onCast}>
-        <label className="sr-only" htmlFor="spell-input">
-          Spell text
-        </label>
-        <input
-          id="spell-input"
-          data-testid="spell-input"
-          className="spell-input"
-          type="text"
-          autoComplete="off"
-          maxLength={200}
-          placeholder={
-            judging || pendingSpellId
-              ? "Judging spell..."
-              : "fire ice bolt…"
-          }
-          value={spell}
-          disabled={inputLocked}
-          onChange={(e) => setSpell(e.target.value)}
-        />
-        <button
-          type="submit"
-          className="cast-btn"
-          data-testid="cast-button"
-          disabled={inputLocked || !spell.trim()}
-        >
-          Cast
-        </button>
-      </form>
-      {echoHint ? (
-        <p className="echo-hint" role="status">
-          Echo! weaker
-        </p>
-      ) : null}
-      {castError ? (
-        <p className="cast-error" role="alert">
-          {castError}
-        </p>
-      ) : null}
+      <div className="cast-dock">
+        <form className="cast-form" onSubmit={onCast}>
+          <label className="sr-only" htmlFor="spell-input">
+            Spell text
+          </label>
+          <input
+            ref={spellRef}
+            id="spell-input"
+            data-testid="spell-input"
+            className="spell-input"
+            type="text"
+            autoComplete="off"
+            enterKeyHint="go"
+            maxLength={200}
+            placeholder={
+              judging || pendingSpellId
+                ? "Judging spell..."
+                : "fire ice bolt…"
+            }
+            value={spell}
+            disabled={inputLocked}
+            onChange={(e) => setSpell(e.target.value)}
+          />
+          <CastButton
+            judging={judging || pendingSpellId != null}
+            disabled={inputLocked || !spell.trim()}
+          />
+        </form>
+        {echoHint ? (
+          <p className="echo-hint" role="status">
+            Echo! weaker
+          </p>
+        ) : null}
+        {castBanner ? (
+          <ErrorBanner message={castBanner} onRetry={() => void onCast()} />
+        ) : null}
+        {castError ? (
+          <p className="cast-error" role="alert">
+            {castError}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
