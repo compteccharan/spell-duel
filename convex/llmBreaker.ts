@@ -24,18 +24,23 @@ async function loadRow(ctx: QueryCtx | MutationCtx) {
     .unique();
 }
 
+/** Same open rule as `status`: cooldown still in the future. */
+export async function readLlmBreakerSnapshot(ctx: QueryCtx | MutationCtx) {
+  const row = await loadRow(ctx);
+  const now = Date.now();
+  const open = !!row && row.llmCooldownUntil > now;
+  return {
+    open,
+    llmCooldownUntil: row?.llmCooldownUntil ?? 0,
+    reason: open && row ? row.reason : null,
+  };
+}
+
 /** Whether the breaker is currently open. Safe to call before any model use. */
 export const status = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const row = await loadRow(ctx);
-    const now = Date.now();
-    const open = !!row && row.llmCooldownUntil > now;
-    return {
-      open,
-      llmCooldownUntil: row?.llmCooldownUntil ?? 0,
-      reason: open ? row!.reason : null,
-    };
+    return await readLlmBreakerSnapshot(ctx);
   },
 });
 
