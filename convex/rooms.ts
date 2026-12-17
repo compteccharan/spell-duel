@@ -13,7 +13,7 @@ import {
   statsForPlayer,
   type PlayerStats,
 } from "./lib/duel";
-import { isBetterSpell } from "./lib/stats";
+import { bestCastForPlayer, isBetterSpell } from "./lib/stats";
 import { isValidRoomCode } from "./lib/roomCode";
 import {
   ensureActorPlayer,
@@ -260,31 +260,29 @@ export const getRoom = query({
         };
       }
 
-      let bestRow: (typeof recent)[number] | null = null;
-      for (const row of recent) {
-        if (row.status !== "applied" || !row.playerId) continue;
-        const cand = {
-          tier: row.tier && isTier(row.tier) ? row.tier : null,
-          damage: row.damage,
-        };
-        const current = bestRow
-          ? {
-              tier:
-                bestRow.tier && isTier(bestRow.tier) ? bestRow.tier : null,
-              damage: bestRow.damage,
-            }
-          : null;
-        if (!current || isBetterSpell(cand, current)) bestRow = row;
-      }
-      if (bestRow?.playerId) {
-        const caster = await ctx.db.get(bestRow.playerId);
-        bestCast = {
-          text: bestRow.text,
-          damage: bestRow.damage,
-          tier: bestRow.tier && isTier(bestRow.tier) ? bestRow.tier : null,
-          casterName: caster?.displayName ?? "Wizard",
-          casterPlayerId: bestRow.playerId,
-        };
+      // Only the result screen shows the best cast, so skip it during play.
+      if (duel.status === "finished" || room.status === "closed") {
+        const seats = [duel.player1Id, duel.player2Id];
+        let bestSeat: Id<"players"> | null = null;
+        let best: { text: string; tier: Tier | null; damage: number } | null =
+          null;
+        for (const seat of seats) {
+          const cand = await bestCastForPlayer(ctx, duel._id, seat);
+          if (cand && (!best || isBetterSpell(cand, best))) {
+            best = cand;
+            bestSeat = seat;
+          }
+        }
+        if (best && bestSeat) {
+          const caster = await ctx.db.get(bestSeat);
+          bestCast = {
+            text: best.text,
+            damage: best.damage,
+            tier: best.tier,
+            casterName: caster?.displayName ?? "Wizard",
+            casterPlayerId: bestSeat,
+          };
+        }
       }
 
       const [player1, player2] = await Promise.all([

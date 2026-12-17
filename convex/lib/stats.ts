@@ -1,26 +1,14 @@
-import type { MutationCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
-import { TIERS, type Tier, isEpicPlus, isTier } from "./tiers";
+import { type Tier, isEpicPlus, isTier } from "./tiers";
+import { isBetterSpell } from "./tierList";
 import { opponentId } from "./duel";
 import { rivalByKey } from "../ai/rivals";
 import { formatDuelMemory } from "./memoryText";
 import { aiBoardPatch, pvpBoardPatch } from "./leaderboard";
 
-function tierRank(tier: Tier | null | undefined): number {
-  if (!tier || !isTier(tier)) return -1;
-  return TIERS.indexOf(tier);
-}
-
-/** True when `a` outranks `b` by tier, then by damage. */
-export function isBetterSpell(
-  a: { tier: Tier | null; damage: number },
-  b: { tier: Tier | null; damage: number },
-): boolean {
-  const tr = tierRank(a.tier) - tierRank(b.tier);
-  if (tr !== 0) return tr > 0;
-  return a.damage > b.damage;
-}
+export { isBetterSpell };
 
 type BestCast = {
   text: string;
@@ -28,8 +16,8 @@ type BestCast = {
   damage: number;
 };
 
-async function bestCastForPlayer(
-  ctx: MutationCtx,
+export async function bestCastForPlayer(
+  ctx: QueryCtx | MutationCtx,
   duelId: Id<"duels">,
   playerId: Id<"players">,
 ): Promise<BestCast | null> {

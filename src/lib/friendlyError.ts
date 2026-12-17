@@ -1,17 +1,9 @@
 import { ConvexError } from "convex/values";
 import { errorMessage } from "./ui";
 
-export type ClientErrorKind =
-  | "room-full"
-  | "room-missing"
-  | "rate-limit"
-  | "offline"
-  | "other";
-
 export type ClassifiedError = {
-  kind: ClientErrorKind;
   message: string;
-  /** Room, rate-limit, and network failures get a banner with retry. */
+  /** Room and network failures get a banner with retry. */
   banner: boolean;
 };
 
@@ -40,35 +32,24 @@ export function classifyClientError(
     );
   if (offline) {
     return {
-      kind: "offline",
       banner: true,
       message:
         "The arena is out of reach. Check your connection, then try again.",
     };
   }
-  if (/rate limit|too many requests|too many casts|\b429\b/.test(blob)) {
-    return {
-      kind: "rate-limit",
-      banner: true,
-      message: "The arena needs a moment. Wait briefly, then try again.",
-    };
-  }
   if (/room is full|room full/.test(blob)) {
     return {
-      kind: "room-full",
       banner: true,
       message: "That room is full. Two wizards are already seated.",
     };
   }
   if (/room not found/.test(blob)) {
     return {
-      kind: "room-missing",
       banner: true,
       message: "No open room matches that code.",
     };
   }
   return {
-    kind: "other",
     banner: false,
     message: errorMessage(error, fallback),
   };

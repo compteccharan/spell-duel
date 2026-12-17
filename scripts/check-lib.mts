@@ -295,16 +295,12 @@ import {
     { name: "rival", wins: 999, losses: 0, ai: true },
     { name: "zero", wins: 0, losses: 0, ai: false },
   ];
+  // Membership only; ordering is covered against the real index in check-leaderboard.
   const listed = rows
-    .map((row) => ({ ...row, ...pvpBoardPatch(row.ai, row.wins, row.losses) }))
-    .filter((row) => row.pvpListed)
-    .sort(
-      (a, b) => b.wins - a.wins || b.pvpWinRateBps - a.pvpWinRateBps,
-    );
-  assert.deepEqual(
-    listed.map((row) => row.name),
-    ["bravo", "gamma", "alpha"],
-  );
+    .filter((row) => pvpBoardPatch(row.ai, row.wins, row.losses).pvpListed)
+    .map((row) => row.name)
+    .sort();
+  assert.deepEqual(listed, ["alpha", "bravo", "gamma"]);
   assert.equal(pvpBoardPatch(true, 10, 0).pvpListed, false);
   assert.equal(pvpBoardPatch(false, 0, 0).pvpListed, false);
   assert.equal(aiBoardPatch(false, 3, 1).aiListed, true);

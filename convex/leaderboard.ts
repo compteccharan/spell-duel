@@ -1,5 +1,7 @@
-import { query } from "./_generated/server";
+import { internalMutation, query } from "./_generated/server";
+import { aiBoardPatch, pvpBoardPatch } from "./lib/leaderboard";
 import type { Doc } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import {
   LEADERBOARD_LIMIT,
@@ -65,3 +67,46 @@ function toRow(
     bestStreak: pvp ? (player.bestWinStreak ?? 0) : 0,
   };
 }
+
+/**
+ * One-off backfill: players whose stats were last written before the board
+ * fields existed have no pvpListed/aiListed, so the indexed boards skip them.
+ * Recomputes membership and win-rate keys from current stats. Idempotent;
+ * pages through the players table. Run with:
+ *   npx convex run leaderboard:backfillBoardMembership '{}' [--prod]
+ */
+export const backfillBoardMembership = internalMutation({
+  args: {
+    cursor: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("players")
+      .paginate({ cursor: args.cursor ?? null, numItems: 200 });
+    let updated = 0;
+    for (const player of page.page) {
+      const isAi = player.isAi === true;
+      const patch = {
+        ...pvpBoardPatch(isAi, player.wins ?? 0, player.losses ?? 0),
+        ...aiBoardPatch(isAi, player.aiWins ?? 0, player.aiLosses ?? 0),
+      };
+      if (
+        player.pvpListed !== patch.pvpListed ||
+        player.pvpWinRateBps !== patch.pvpWinRateBps ||
+        player.aiListed !== patch.aiListed ||
+        player.aiWinRateBps !== patch.aiWinRateBps
+      ) {
+        await ctx.db.patch(player._id, patch);
+        updated += 1;
+      }
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.leaderboard.backfillBoardMembership,
+        { cursor: page.continueCursor },
+      );
+    }
+    return { scanned: page.page.length, updated, isDone: page.isDone };
+  },
+});
