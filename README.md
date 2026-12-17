@@ -30,7 +30,7 @@ Frontend: React 19, TypeScript and Vite, hosted on Vercel.
 
 ## Setup and run
 
-Requirements: Node.js 20+, a Convex account, and (optionally) keys for the partners below.
+Requirements: Node.js 22.18+ (the check scripts run TypeScript files directly with `node`), a Convex account, and (optionally) keys for the partners below.
 
 ```bash
 git clone https://github.com/compteccharan/spell-duel.git
@@ -53,7 +53,7 @@ npm run dev
 
 - `WORKOS_CLIENT_ID`
 - `WORKOS_API_KEY`
-- `GEMINI_API_KEY` (without it, the local fallback judge and rival are used)
+- `GOOGLE_GENERATIVE_AI_API_KEY` (without it, the local fallback judge and rival are used)
 - `SUPERMEMORY_API_KEY` (optional; without it, memory lines are skipped)
 
 Build for production with `npm run build` (output in `dist/`).
