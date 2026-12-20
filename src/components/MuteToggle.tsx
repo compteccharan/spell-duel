@@ -17,8 +17,12 @@ export default function MuteToggle({ className = "" }: Props) {
   }, []);
 
   function onToggle() {
-    unlockAudio();
-    unlockMusicFromGesture();
+    try {
+      unlockAudio();
+      unlockMusicFromGesture();
+    } catch {
+      /* mute still toggles even if audio unlock fails */
+    }
     setMutedState(toggleMuted());
   }
 

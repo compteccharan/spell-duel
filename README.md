@@ -65,6 +65,7 @@ Scripts in `scripts/` exercise the game against a dev deployment. Checks that ta
 
 ```bash
 node scripts/check-lib.mts
+node scripts/check-music.mts
 CONVEX_URL=https://<your-dev-deployment>.convex.cloud node scripts/check-room-flow.mts
 CONVEX_URL=https://<your-dev-deployment>.convex.cloud node scripts/check-leaderboard.mts
 CONVEX_URL=https://<your-dev-deployment>.convex.cloud node scripts/check-judge.mts --offline

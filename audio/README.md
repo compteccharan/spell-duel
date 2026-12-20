@@ -58,7 +58,7 @@ import { useMusicTrack, type MusicTrack } from "./audio/music";
 | `match` | `vampires-piano-loop.{ogg,mp3}` | Practice, AI duel, live room |
 | `lobby` | `catmint-loop.{ogg,mp3}` | Lobby, profile, callback, other |
 
-OGG preferred (gapless); MP3 when `canPlayType` says OGG is unavailable. ~1 s GainNode crossfade; level ~0.3× master under SFX; mute via `el.muted`/pause on both slots; starts after activation gesture (`unlockMusicFromGesture`).
+OGG preferred (gapless) via `<source type>`; MP3 is the fallback source. Format selection does not call `canPlayType`. ~1 s GainNode crossfade; level ~0.3× master under SFX; mute via `el.muted`/pause on both slots; starts after activation gesture (`unlockMusicFromGesture`).
 
 ## Integration notes (duel flow)
 
