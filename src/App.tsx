@@ -207,9 +207,13 @@ export default function App() {
   useEffect(() => {
     const events = ["pointerup", "touchend", "click", "keydown"] as const;
     const unlock = () => {
-      unlockAudio();
-      if (unlockMusicFromGesture()) {
-        for (const ev of events) window.removeEventListener(ev, unlock);
+      try {
+        unlockAudio();
+        if (unlockMusicFromGesture()) {
+          for (const ev of events) window.removeEventListener(ev, unlock);
+        }
+      } catch {
+        /* never let audio unlock break the lobby or duel */
       }
     };
     for (const ev of events) {

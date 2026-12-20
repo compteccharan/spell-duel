@@ -5,8 +5,10 @@
  * - match: Vampire's Piano (TAD) — Practice, AI duel, live room screens
  * - lobby: Catmint (Kistol) — lobby, profile, callback, and other screens
  *
- * Prefer OGG (gapless loop); MP3 only when the browser cannot play OGG.
+ * Prefer OGG (gapless loop); MP3 is attached as a fallback <source>.
  * Starts after the first user gesture; never throws on play() rejection.
+ * Format choice uses <source type> so we never call HTMLMediaElement.canPlayType
+ * (injected scripts can wrap that method into infinite recursion).
  *
  * Volume / crossfade use a Web Audio GainNode per element (HTMLMediaElement.volume
  * is unreliable on iOS Safari). Mute uses el.muted (+ pause) on every slot so a
@@ -47,18 +49,20 @@ const TRACK_FILES: Record<MusicTrack, { ogg: string; mp3: string }> = {
 const hasWindow = (): boolean =>
   typeof window !== "undefined" && typeof document !== "undefined";
 
-function prefersOgg(): boolean {
-  if (!hasWindow()) return true;
-  const probe = document.createElement("audio");
-  const ogg = probe.canPlayType('audio/ogg; codecs="vorbis"');
-  if (ogg === "probably" || ogg === "maybe") return true;
-  const mp3 = probe.canPlayType("audio/mpeg");
-  return !(mp3 === "probably" || mp3 === "maybe");
-}
+const OGG_TYPE = 'audio/ogg; codecs="vorbis"';
+const MP3_TYPE = "audio/mpeg";
 
-function srcFor(track: MusicTrack): string {
+/** Attach OGG then MP3 sources so the browser picks a playable file. */
+function attachTrackSources(el: HTMLAudioElement, track: MusicTrack): void {
   const files = TRACK_FILES[track];
-  return prefersOgg() ? files.ogg : files.mp3;
+  const ogg = document.createElement("source");
+  ogg.src = files.ogg;
+  ogg.type = OGG_TYPE;
+  const mp3 = document.createElement("source");
+  mp3.src = files.mp3;
+  mp3.type = MP3_TYPE;
+  el.appendChild(ogg);
+  el.appendChild(mp3);
 }
 
 function targetGain(): number {
@@ -138,8 +142,9 @@ function ensureSlot(track: MusicTrack): Slot {
   el.setAttribute("aria-hidden", "true");
   el.style.display = "none";
   el.volume = 1;
-  el.src = srcFor(track);
+  attachTrackSources(el, track);
   document.body.appendChild(el);
+  el.load();
 
   const slot: Slot = { el, gain: null, source: null };
   slots[track] = slot;
@@ -266,15 +271,20 @@ function syncPlayback(): void {
  * (pointerup, touchend, click, keydown) and call until this returns true.
  */
 export function unlockMusicFromGesture(): boolean {
-  ensureReady();
-  unlocked = true;
-  unlockAudio();
-  for (const track of Object.keys(slots) as MusicTrack[]) {
-    const slot = slots[track];
-    if (slot) tryRoute(slot);
+  try {
+    ensureReady();
+    unlocked = true;
+    unlockAudio();
+    for (const track of Object.keys(slots) as MusicTrack[]) {
+      const slot = slots[track];
+      if (slot) tryRoute(slot);
+    }
+    syncPlayback();
+    return playbackOk;
+  } catch {
+    /* never let music break the game */
+    return false;
   }
-  syncPlayback();
-  return playbackOk;
 }
 
 function ensureReady(): void {
@@ -300,9 +310,13 @@ function publishTestApi(): void {
 
 /** Set the active music bed. Safe to call before unlock; starts after gesture. */
 export function setMusicTrack(track: MusicTrack): void {
-  ensureReady();
-  desired = track;
-  syncPlayback();
+  try {
+    ensureReady();
+    desired = track;
+    syncPlayback();
+  } catch {
+    /* never let music break the game */
+  }
 }
 
 /** Drive background music from App/screen level. */
